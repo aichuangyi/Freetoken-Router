@@ -50,11 +50,7 @@ const I18N = {
     'models.keys': 'Key',
     'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': '请求', 'table.status': '状态',
-    'table.key': 'Key（哈希）', 'table.dayReqs': '当日请求', 'table.dayTokens': '当日 token',
-    'table.quota': '今日配额', 'table.minute': '本分钟',
-    'quota.unlimited': '无上限', 'quota.resetIn': 'UTC 零点重置，还有 {t}',
     'table.modelEmpty': '还没有模型',
-    'table.keyEmpty': '还没有 key 用量记录（发一次请求后出现）',
     'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
   'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
   'badge.errs': '{n} 次失败',
@@ -104,9 +100,6 @@ const I18N = {
   'providers.delete': '删除',
   'providers.basic': '基础配置',
   'providers.models': '模型',
-  'providers.keys': '这个 Key 的用量',
-  'providers.modelQuota': '按模型配额',
-  'providers.modelQuotaTip': '留空 = 沿用渠道级',
   'providers.save': '保存并热重载',
   'providers.modelAdd': '+ 添加模型',
   'providers.modelInputPh': '模型名，多个用逗号分隔',
@@ -171,11 +164,7 @@ const I18N = {
     'models.keys': 'Key',
     'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': 'Requests', 'table.status': 'Status',
-    'table.key': 'Key (hash)', 'table.dayReqs': 'Requests today', 'table.dayTokens': 'Tokens today',
-    'table.quota': 'Quota today', 'table.minute': 'This minute',
-    'quota.unlimited': 'no cap', 'quota.resetIn': 'UTC 00:00 reset in {t}',
     'table.modelEmpty': 'No models yet',
-    'table.keyEmpty': 'No key usage yet (appears after the first request)',
     'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
   'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
   'badge.errs': '{n} failed',
@@ -226,9 +215,6 @@ const I18N = {
   'providers.delete': 'Delete',
   'providers.basic': 'Basics',
   'providers.models': 'Models',
-  'providers.keys': 'Key usage',
-  'providers.modelQuota': 'Per-model quota',
-  'providers.modelQuotaTip': 'blank = use the provider-level value',
   'providers.save': 'Save and hot-reload',
   'providers.modelAdd': '+ Add model',
   'providers.modelInputPh': 'Model name, comma separated',
@@ -555,27 +541,6 @@ function fmtDur(sec) {
   return `${s}s`;
 }
 
-// 额度条：用掉 80% 变黄、满了变红；没设上限时画成灰色空条
-function quotaBar(used, limit) {
-  if (!(limit > 0)) return `<div class="qbar"><i class="none"></i></div>`;
-  const pct = Math.min(100, Math.round(((used || 0) / limit) * 100));
-  const cls = pct >= 100 ? 'err' : (pct >= 80 ? 'warn' : '');
-  return `<div class="qbar ${cls}"><i style="width:${pct}%"></i></div>`;
-}
-
-function quotaCell(used, limit) {
-  const u = used || 0;
-  const label = limit > 0 ? `${u} / ${limit}` : `${u} · ${t('quota.unlimited')}`;
-  return `<div class="qwrap">${quotaBar(u, limit)}<span class="mono">${esc(label)}</span></div>`;
-}
-
-// 本分钟窗口的 rpm/tpm 用量：配了上限就显示 used/limit，没配只显示实际值
-function minuteCell(k) {
-  const rpm = k.rpm > 0 ? `${k.rpm_used || 0}/${k.rpm}` : String(k.rpm_used || 0);
-  const tpm = k.tpm > 0 ? `${k.tpm_used || 0}/${k.tpm}` : String(k.tpm_used || 0);
-  return `${esc(rpm)} rpm · ${esc(tpm)} tpm`;
-}
-
 // 右栏：可向下滚动的基础配置 + 模型增删 + key 池
 function renderProviderDetail() {
   const box = $('providerDetail');
@@ -587,10 +552,6 @@ function renderProviderDetail() {
   }
   state.selected = ch.name;
   const models = (ch.models || []).slice();
-  // key 统计与配额只在 /api/status 里（config 只有明文 key），按名字取同一份
-  const stCh = ((state.status && state.status.channels) || []).find((x) => x.name === ch.name) || {};
-  const chKeys = stCh.keys || [];
-  const resetTxt = t('quota.resetIn', { t: fmtDur((state.status && state.status.quota_reset_sec) || 0) });
   const stats = (state.status && state.status.models) || [];
   const rows = models.map((m) => {
     const s = stats.find((x) => x.name === m) || {};
@@ -608,19 +569,6 @@ function renderProviderDetail() {
       <td>${s.reqs || 0}</td>
       <td>${st}</td>
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
-    </tr>`;
-  }).join('');
-  // key 用量/配额来自 /api/status 的 channels[].keys；config 里只有明文 key，没有统计
-  const keyRows = chKeys.map((k) => {
-    let st = `<span class="badge on">${t('badge.normal')}</span>`;
-    if (k.disabled) st = `<span class="badge err">${t('badge.disabled')}</span>`;
-    else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')} ${esc(fmtDur(k.cooldown_sec))}</span>`;
-    return `<tr>
-      <td class="mono">${esc(k.id)}</td>
-      <td>${quotaCell(k.day_reqs, k.rpd)}</td>
-      <td>${quotaCell(k.day_tokens, k.tpd)}</td>
-      <td class="mono small">${minuteCell(k)}</td>
-      <td>${st}</td>
     </tr>`;
   }).join('');
   // 内置服务商不可删除：干脆不渲染按钮，省得摆一个永远点不动的灰按钮
@@ -650,11 +598,6 @@ function renderProviderDetail() {
     ${models.length
       ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
-
-    <h4>${t('providers.keys')} <span class="pv-row-meta">${esc(resetTxt)}</span></h4>
-    ${chKeys.length
-      ? `<table><tr><th>${t('table.key')}</th><th>${t('table.quota')}</th><th>${t('table.dayTokens')}</th><th>${t('table.minute')}</th><th>${t('table.status')}</th></tr>${keyRows}</table>`
-      : `<div class="channel">${t('table.keyEmpty')}</div>`}
 
     <div class="row pv-foot">
       <button class="primary pv-save">${t('providers.save')}</button>
