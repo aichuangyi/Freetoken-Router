@@ -78,6 +78,29 @@
         </div>
       </div>
 
+      <!-- 从上游拉取模型清单：勾选后整体写回这个服务商的模型列表 -->
+      <div class="modal hidden" id="modelsModal">
+        <div class="modal-card wide">
+          <div class="modal-head">
+            <h3 data-i18n="discover.title">选择要启用的模型</h3>
+            <button class="small" id="mmClose">✕</button>
+          </div>
+          <p class="sub" id="mmHint"></p>
+          <div class="row">
+            <input id="mmSearch" data-i18n-ph="discover.search" placeholder="搜索模型名…">
+            <button class="small" id="mmAll" data-i18n="discover.all">全选</button>
+            <button class="small" id="mmNone" data-i18n="discover.none">清空</button>
+            <span class="sub" id="mmCount"></span>
+          </div>
+          <div class="mm-list" id="mmList"></div>
+          <div class="row">
+            <button id="mmSave" class="primary" data-i18n="discover.save">保存勾选</button>
+            <button id="mmCancel" data-i18n="common.cancel">取消</button>
+            <span id="mmMsg"></span>
+          </div>
+        </div>
+      </div>
+
       <!-- Chat -->
       <section class="page hidden" id="page-chat">
         <p class="sub" data-i18n="chat.sub">直接发一条消息，看它实际路由到哪个服务商。</p>

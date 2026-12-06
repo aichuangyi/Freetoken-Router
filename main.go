@@ -41,6 +41,7 @@ func main() {
 	mux.HandleFunc("/api/config", srv.handleAPIConfig)
 	mux.HandleFunc("/api/logs", srv.handleAPILogs)
 	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
+	mux.HandleFunc("/api/models", srv.handleAPIModels)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),

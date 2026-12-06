@@ -121,6 +121,14 @@ const I18N = {
   'probe.kind.missing': '模型不存在', 'probe.kind.empty': '空响应', 'probe.kind.upstream': '上游故障',
   'probe.kind.rejected': '请求被拒', 'probe.kind.timeout': '超时', 'probe.kind.neterr': '网络错误',
   'probe.kind.skipped': '未探测',
+  'discover.fetch': '拉取模型清单', 'discover.fetching': '正在向上游拉取…',
+  'discover.title': '选择要启用的模型',
+  'discover.hint': '上游返回 {n} 个模型；勾选后保存。上游清单里没有的已配置模型会保留。',
+  'discover.all': '全选', 'discover.none': '清空', 'discover.search': '搜索模型名…',
+  'discover.count': '已选 {n} / {total}', 'discover.save': '保存勾选',
+  'discover.noMatch': '没有匹配的模型',
+  'discover.failed': '拉取失败：', 'discover.empty': '上游没返回任何模型',
+  'discover.noBase': '先填 Base URL 再拉取', 'discover.nokey': '先填 API Key 再拉取',
   },
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
@@ -224,6 +232,14 @@ const I18N = {
   'probe.kind.missing': 'model missing', 'probe.kind.empty': 'empty reply', 'probe.kind.upstream': 'upstream error',
   'probe.kind.rejected': 'request rejected', 'probe.kind.timeout': 'timeout', 'probe.kind.neterr': 'network error',
   'probe.kind.skipped': 'skipped',
+  'discover.fetch': 'Fetch models', 'discover.fetching': 'Fetching from upstream…',
+  'discover.title': 'Pick models to enable',
+  'discover.hint': '{n} models returned. Models already configured but missing upstream are kept.',
+  'discover.all': 'All', 'discover.none': 'None', 'discover.search': 'Search model name…',
+  'discover.count': '{n} / {total} selected', 'discover.save': 'Save selection',
+  'discover.noMatch': 'No matching model',
+  'discover.failed': 'Fetch failed: ', 'discover.empty': 'Upstream returned no models',
+  'discover.noBase': 'Fill in the Base URL first', 'discover.nokey': 'Fill in an API key first',
   },
 };
 
@@ -625,7 +641,7 @@ function renderProviderDetail() {
       <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm || 0}"></label>
     </div>
 
-    <h4>${t('providers.models')}</h4>
+    <h4>${t('providers.models')} <button class="small pv-fetch">${t('discover.fetch')}</button></h4>
     <div class="row">
       <input id="pvModelInput" placeholder="${esc(t('providers.modelInputPh'))}">
       <button class="small pv-madd">${t('providers.modelAdd')}</button>
@@ -661,6 +677,7 @@ function renderProviderDetail() {
   const delBtn = box.querySelector('.pv-del');
   if (delBtn && !delBtn.disabled) delBtn.addEventListener('click', () => deleteProvider(ch.name));
   box.querySelector('.pv-madd').addEventListener('click', () => addModelToProvider(ch));
+  box.querySelector('.pv-fetch').addEventListener('click', () => fetchModelList(ch));
   $('pvModelInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addModelToProvider(ch);
   });
@@ -710,6 +727,91 @@ async function persistProviders(msgEl) {
     return false;
   }
 }
+/* ---- 从上游拉取模型清单（勾选后整体写回这个服务商的模型列表） ---- */
+
+let mm = { channel: '', all: [], checked: new Set() };
+
+async function fetchModelList(ch) {
+  const msg = detailMsg();
+  if (!ch.base_url) {
+    if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.noBase'))}</span>`;
+    return;
+  }
+  if (!(ch.apiKeys || []).length) {
+    if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.nokey'))}</span>`;
+    return;
+  }
+  if (msg) msg.textContent = t('discover.fetching');
+  try {
+    const out = await api('/api/models?channel=' + encodeURIComponent(ch.name));
+    const ids = out.models || [];
+    if (!ids.length) {
+      if (msg) msg.innerHTML = `<span class="badge warn">${esc(t('discover.empty'))}</span>`;
+      return;
+    }
+    if (msg) msg.textContent = '';
+    openModelPicker(ch, ids);
+  } catch (e) {
+    // 上游的原话最有诊断价值（401 / 429 / 不支持 /v1/models），原样展示
+    if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.failed') + (e.message || e))}</span>`;
+  }
+}
+
+function openModelPicker(ch, ids) {
+  mm = {
+    channel: ch.name,
+    all: ids,
+    checked: new Set((ch.models || []).filter((m) => ids.includes(m))),
+  };
+  $('mmSearch').value = '';
+  $('mmMsg').innerHTML = '';
+  $('mmHint').textContent = t('discover.hint', { n: ids.length });
+  renderModelPicker();
+  $('modelsModal').classList.remove('hidden');
+  $('mmSearch').focus();
+}
+
+function closeModelPicker() {
+  $('modelsModal').classList.add('hidden');
+}
+
+function renderModelPicker() {
+  const q = $('mmSearch').value.trim().toLowerCase();
+  const list = mm.all.filter((m) => !q || m.toLowerCase().includes(q));
+  $('mmList').innerHTML = list.length
+    ? list.map((m) => `<label class="mm-row"><input type="checkbox" data-id="${esc(m)}" ${mm.checked.has(m) ? 'checked' : ''}><span class="mono">${esc(m)}</span></label>`).join('')
+    : `<div class="channel">${esc(t('discover.noMatch'))}</div>`;
+  $('mmList').querySelectorAll('input[data-id]').forEach((el) => {
+    el.addEventListener('change', () => {
+      if (el.checked) mm.checked.add(el.dataset.id);
+      else mm.checked.delete(el.dataset.id);
+      updateModelPickerCount();
+    });
+  });
+  updateModelPickerCount();
+}
+
+function updateModelPickerCount() {
+  $('mmCount').textContent = t('discover.count', { n: mm.checked.size, total: mm.all.length });
+}
+
+async function saveModelPicker() {
+  const ch = findChannel(mm.channel);
+  if (!ch) { closeModelPicker(); return; }
+  const upstream = new Set(mm.all);
+  // 上游清单里没有的已配置模型一律保留：可能是别名，删掉就再也想不起来原本写了什么
+  const kept = (ch.models || []).filter((m) => !upstream.has(m) || mm.checked.has(m));
+  const added = mm.all.filter((m) => mm.checked.has(m) && !kept.includes(m));
+  ch.models = kept.concat(added);
+  added.forEach((m) => {
+    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
+  });
+  if (await persistProviders($('mmMsg'))) {
+    closeModelPicker();
+    renderProviders(state.channels);
+  }
+}
+
 
 async function deleteProvider(name) {
   await ensureConfig();
@@ -959,6 +1061,8 @@ function configPayload() {
       rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
     })),
     profiles: state.profiles,
+    // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
+    probe: (state.config && state.config.probe) || undefined,
   };
 }
 
@@ -1017,6 +1121,15 @@ $('probeAll').addEventListener('click', () => runProbe(''));
 $('pvSave').addEventListener('click', addProvider);
 $('pvCancel').addEventListener('click', closeAddProvider);
 $('pvClose').addEventListener('click', closeAddProvider);
+$('mmSave').addEventListener('click', saveModelPicker);
+$('mmCancel').addEventListener('click', closeModelPicker);
+$('mmClose').addEventListener('click', closeModelPicker);
+$('mmSearch').addEventListener('input', renderModelPicker);
+$('mmAll').addEventListener('click', () => { mm.all.forEach((m) => mm.checked.add(m)); renderModelPicker(); });
+$('mmNone').addEventListener('click', () => { mm.checked.clear(); renderModelPicker(); });
+$('modelsModal').addEventListener('click', (e) => {
+  if (e.target.id === 'modelsModal') closeModelPicker();
+});
 $('providerModal').addEventListener('click', (e) => {
   if (e.target.id === 'providerModal') closeAddProvider();
 });

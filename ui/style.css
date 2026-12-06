@@ -445,3 +445,27 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 .pv-row-meta.ok { color: var(--green); }
 .pv-row-meta.warn { color: #d9a13b; }
 .pv-row-meta.bad { color: var(--red); }
+
+/* ---- 拉取模型清单弹窗：勾选列表 ---- */
+.modal-card.wide { width: min(760px, 100%); }
+.mm-list {
+  max-height: 340px;
+  overflow-y: auto;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+}
+.mm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mm-row:hover { background: rgba(127, 127, 127, .12); }
+.mm-row input { flex: none; }
+.mm-row .mono { font-size: 12px; word-break: break-all; }
+#mmSearch { flex: 1; }
+.pv-fetch { margin-left: 8px; }

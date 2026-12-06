@@ -300,6 +300,34 @@ func (s *Server) handleAPIProbe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ---------- /api/models 拉取上游模型清单（需鉴权） ----------
+
+// handleAPIModels GET ?channel=名字：向上游 /v1/models 要一份模型清单供界面勾选。
+// 只读元数据，不改配置；勾选结果仍走 /api/config 写回。
+func (s *Server) handleAPIModels(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) && !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	s.router.maybeReload()
+	name := strings.TrimSpace(r.URL.Query().Get("channel"))
+	if name == "" {
+		writeErrJSON(w, http.StatusBadRequest, "channel is required")
+		return
+	}
+	ids, err := s.router.FetchModels(r.Context(), name)
+	if err != nil {
+		writeErrJSON(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"channel": name, "models": ids, "count": len(ids)})
+}
+
 // ---------- /api/config 读写（写需鉴权） ----------
 
 func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
