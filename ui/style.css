@@ -128,6 +128,21 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 }
 .tq:hover { color: var(--text); background: var(--hover); }
 .tq.active { color: var(--accent); background: var(--nav-active); border-color: var(--nav-active-line); }
+.foot-label { margin-bottom: 3px; }
+.addr-row { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.addr-row b {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 11px; font-weight: 500; line-height: 1.45;
+  color: var(--text); word-break: break-all;
+}
+.cp {
+  flex: 0 0 auto; padding: 1px 6px;
+  font-size: 10.5px; line-height: 1.5; cursor: pointer;
+  color: var(--muted); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.cp:hover { color: var(--text); border-color: var(--nav-active-line); }
+.cp.ok { color: var(--green); border-color: var(--green); }
 
 /* ---------- 主区 ---------- */
 
@@ -507,6 +522,9 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 @media (max-width: 900px) {
   /* 侧边栏也让出宽度（导航文字与 Endpoint 都还在，不隐藏任何信息） */
   .sidebar { width: 168px; flex: 0 0 168px; padding: 12px 10px; }
+  /* 调用地址独占整行、复制按钮折到下一行：URL 才不会被切碎成三段 */
+  .addr-row { flex-wrap: wrap; row-gap: 4px; }
+  .addr-row b { flex: 1 1 100%; }
   .content { padding: 16px; }
   .split { grid-template-columns: minmax(104px, 140px) minmax(0, 1fr); gap: 10px; }
   .split > * { min-width: 0; }
@@ -535,6 +553,8 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   .brand { flex-wrap: wrap; gap: 6px; padding: 6px 8px 18px; font-size: 13px; line-height: 1.35; }
   .kv { flex-direction: column; gap: 2px; margin-bottom: 6px; }
   .side-foot { padding: 10px; }
+  /* 132px 里 URL 缩到 10px，仍然整行可读 */
+  .addr-row b { font-size: 10px; }
   .content { padding: 10px; }
   .split { grid-template-columns: minmax(88px, 108px) minmax(0, 1fr); gap: 8px; }
   .pane-detail { padding: 10px; }

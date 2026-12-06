@@ -26,6 +26,7 @@ const I18N = {
     'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要界面令牌',
     'token.placeholder': '访问令牌（设了 auth_token 时必填）',
     'foot.endpoint': '调用地址',
+    'foot.copy': '复制', 'foot.copied': '已复制', 'foot.copyFail': '复制失败',
     'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
   'console.channels': '服务商', 'console.routing': '路由',
     'console.routeLabel': '路由模式：',
@@ -140,6 +141,7 @@ const I18N = {
     'pill.api': 'API', 'pill.live': 'Live', 'pill.authOn': 'auth on', 'pill.authOff': 'local', 'pill.needToken': 'UI token required',
     'token.placeholder': 'Access token (required if auth_token is set)',
     'foot.endpoint': 'Endpoint',
+    'foot.copy': 'Copy', 'foot.copied': 'Copied', 'foot.copyFail': 'Failed',
     'console.sub': '{enabled}/{total} providers online · {models} models · endpoint {addr}',
   'console.channels': 'Providers', 'console.routing': 'Routing',
     'console.routeLabel': 'Routing mode: ',
@@ -346,6 +348,46 @@ function showPage(name) {
   if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); }
 }
 
+/* 调用地址统一补 http://：界面上看到的和复制到剪贴板的是同一个字符串，粘上就能用 */
+function endpointUrl(addr) {
+  const a = String(addr || '').trim();
+  if (!a) return '—';
+  return /^https?:\/\//i.test(a) ? a : 'http://' + a;
+}
+
+let copyTimer = null;
+async function copyEndpoint() {
+  const btn = $('footCopy');
+  const text = $('footEndpoint').textContent.trim();
+  if (!text || text === '—') return;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (!ok) {
+    // 拿不到 clipboard API（非安全上下文）时的回退：临时 textarea + execCommand
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  btn.classList.toggle('ok', ok);
+  btn.textContent = t(ok ? 'foot.copied' : 'foot.copyFail');
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    btn.classList.remove('ok');
+    btn.textContent = t('foot.copy');
+  }, 1400);
+}
+
 /* ---------------- 概览 / 模型 ---------------- */
 
 async function loadStatus() {
@@ -366,7 +408,7 @@ function renderStatus(s) {
   const channels = s.channels || [];
   const enabled = channels.filter((c) => c.enabled).length;
 
-  $('footEndpoint').textContent = s.address;
+  $('footEndpoint').textContent = endpointUrl(s.address);
   $('verText').textContent = 'v' + (s.version || '');
 
   $('statCards').innerHTML = [
@@ -1108,6 +1150,7 @@ $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
 document.querySelectorAll('[data-theme-set]').forEach((b) => {
   b.addEventListener('click', () => applyTheme(b.dataset.themeSet));
 });
+$('footCopy').addEventListener('click', copyEndpoint);
 $('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
 $('cfgListen').addEventListener('input', renderClientEntry);
 $('cfgPort').addEventListener('input', renderClientEntry);
