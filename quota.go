@@ -179,3 +179,23 @@ func (q *Quota) SnapshotKeys() map[string]*KeyStats {
 	}
 	return out
 }
+
+// MinuteUsage 当前分钟窗口内已用的请求数与 token 数（只读展示用，不动配额）
+func (q *Quota) MinuteUsage(keyID string, now int64) (reqs, tokens int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	reqs = len(q.pruneHits(keyID, now))
+	for _, s := range q.pruneTokens(keyID, now) {
+		tokens += s.n
+	}
+	return reqs, tokens
+}
+
+// untilUTCReset 距下一个 UTC 零点的秒数。
+// 免费额度（Groq / Gemini 等）都在 UTC 零点重置，界面上的倒计时也按这个口径，
+// 否则本地时区的用户会以为「半夜 12 点就回血了」，实际还要再等 8 小时。
+func untilUTCReset(now time.Time) int64 {
+	u := now.UTC()
+	next := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)
+	return int64(next.Sub(u) / time.Second)
+}

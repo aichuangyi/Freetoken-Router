@@ -77,11 +77,17 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	snap := s.router.snapshot()
 
 	type keyView struct {
-		ID        string `json:"id"`
-		Disabled  bool   `json:"disabled"`
-		DayReqs   int    `json:"day_reqs"`
-		DayTokens int    `json:"day_tokens"`
-		Cooldown  bool   `json:"cooldown"`
+		ID          string `json:"id"`
+		Disabled    bool   `json:"disabled"`
+		DayReqs     int    `json:"day_reqs"`
+		DayTokens   int    `json:"day_tokens"`
+		Cooldown    bool   `json:"cooldown"`
+		CooldownSec int64  `json:"cooldown_sec"`
+		RPD         int    `json:"rpd"`
+		RPM         int    `json:"rpm"`
+		TPM         int    `json:"tpm"`
+		RPMUsed     int    `json:"rpm_used"`
+		TPMUsed     int    `json:"tpm_used"`
 	}
 	type channelView struct {
 		Name     string    `json:"name"`
@@ -146,14 +152,27 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			if chName != ch.Name {
 				continue
 			}
+			rpmUsed, tpmUsed := s.router.quota.MinuteUsage(id, now)
+			var coolSec int64
+			if ks.CooldownUntil > now {
+				coolSec = (ks.CooldownUntil - now) / 1000
+			}
 			cv.Keys = append(cv.Keys, keyView{
-				ID:        id,
-				Disabled:  ks.Disabled,
-				DayReqs:   ks.DayReqs,
-				DayTokens: ks.DayTokens,
-				Cooldown:  ks.CooldownUntil > now,
+				ID:          id,
+				Disabled:    ks.Disabled,
+				DayReqs:     ks.DayReqs,
+				DayTokens:   ks.DayTokens,
+				Cooldown:    coolSec > 0,
+				CooldownSec: coolSec,
+				RPD:         ch.RPD,
+				RPM:         ch.RPM,
+				TPM:         ch.TPM,
+				RPMUsed:     rpmUsed,
+				TPMUsed:     tpmUsed,
 			})
 		}
+		// key 存在 map 里，遍历顺序随机：按 id 排一下，界面刷新时行不会乱跳
+		sort.Slice(cv.Keys, func(i, j int) bool { return cv.Keys[i].ID < cv.Keys[j].ID })
 		channels = append(channels, cv)
 	}
 
@@ -228,13 +247,14 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{
-		"address":     cfg.Address(),
-		"auth":        cfg.AuthToken != "",
-		"route_mode":  cfg.RouteMode,
-		"version":     Version,
-		"day_success": daySuccess,
-		"channels":    channels,
-		"models":      models,
+		"address":         cfg.Address(),
+		"auth":            cfg.AuthToken != "",
+		"route_mode":      cfg.RouteMode,
+		"version":         Version,
+		"day_success":     daySuccess,
+		"quota_reset_sec": untilUTCReset(time.Now()),
+		"channels":        channels,
+		"models":          models,
 	}
 	writeJSON(w, resp)
 }

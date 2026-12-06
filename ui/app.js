@@ -46,6 +46,8 @@ const I18N = {
     'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': '请求', 'table.status': '状态',
     'table.key': 'Key（哈希）', 'table.dayReqs': '当日请求', 'table.dayTokens': '当日 token',
+    'table.quota': '今日配额', 'table.minute': '本分钟',
+    'quota.unlimited': '无上限', 'quota.resetIn': 'UTC 零点重置，还有 {t}',
     'table.modelEmpty': '还没有模型',
     'table.keyEmpty': '还没有 key 用量记录（发一次请求后出现）',
     'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
@@ -156,6 +158,8 @@ const I18N = {
     'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': 'Requests', 'table.status': 'Status',
     'table.key': 'Key (hash)', 'table.dayReqs': 'Requests today', 'table.dayTokens': 'Tokens today',
+    'table.quota': 'Quota today', 'table.minute': 'This minute',
+    'quota.unlimited': 'no cap', 'quota.resetIn': 'UTC 00:00 reset in {t}',
     'table.modelEmpty': 'No models yet',
     'table.keyEmpty': 'No key usage yet (appears after the first request)',
     'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
@@ -578,6 +582,40 @@ function renderProviders(channels) {
   renderProviderDetail();
 }
 
+// ---------- 额度可视化：进度条 + 重置倒计时 ----------
+
+// 倒计时统一成 12h 34m / 5m 20s 这种短格式，中英文都不需要额外词形
+function fmtDur(sec) {
+  const s0 = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(s0 / 3600);
+  const m = Math.floor((s0 % 3600) / 60);
+  const s = s0 % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+// 额度条：用掉 80% 变黄、满了变红；没设上限时画成灰色空条
+function quotaBar(used, limit) {
+  if (!(limit > 0)) return `<div class="qbar"><i class="none"></i></div>`;
+  const pct = Math.min(100, Math.round(((used || 0) / limit) * 100));
+  const cls = pct >= 100 ? 'err' : (pct >= 80 ? 'warn' : '');
+  return `<div class="qbar ${cls}"><i style="width:${pct}%"></i></div>`;
+}
+
+function quotaCell(used, limit) {
+  const u = used || 0;
+  const label = limit > 0 ? `${u} / ${limit}` : `${u} · ${t('quota.unlimited')}`;
+  return `<div class="qwrap">${quotaBar(u, limit)}<span class="mono">${esc(label)}</span></div>`;
+}
+
+// 本分钟窗口的 rpm/tpm 用量：配了上限就显示 used/limit，没配只显示实际值
+function minuteCell(k) {
+  const rpm = k.rpm > 0 ? `${k.rpm_used || 0}/${k.rpm}` : String(k.rpm_used || 0);
+  const tpm = k.tpm > 0 ? `${k.tpm_used || 0}/${k.tpm}` : String(k.tpm_used || 0);
+  return `${esc(rpm)} rpm · ${esc(tpm)} tpm`;
+}
+
 // 右栏：可向下滚动的基础配置 + 模型增删 + key 池
 function renderProviderDetail() {
   const box = $('providerDetail');
@@ -589,6 +627,10 @@ function renderProviderDetail() {
   }
   state.selected = ch.name;
   const models = (ch.models || []).slice();
+  // key 统计与配额只在 /api/status 里（config 只有明文 key），按名字取同一份
+  const stCh = ((state.status && state.status.channels) || []).find((x) => x.name === ch.name) || {};
+  const chKeys = stCh.keys || [];
+  const resetTxt = t('quota.resetIn', { t: fmtDur((state.status && state.status.quota_reset_sec) || 0) });
   const stats = (state.status && state.status.models) || [];
   const rows = models.map((m) => {
     const s = stats.find((x) => x.name === m) || {};
@@ -606,11 +648,18 @@ function renderProviderDetail() {
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
     </tr>`;
   }).join('');
-  const keyRows = (ch.keys || []).map((k) => {
+  // key 用量/配额来自 /api/status 的 channels[].keys；config 里只有明文 key，没有统计
+  const keyRows = chKeys.map((k) => {
     let st = `<span class="badge on">${t('badge.normal')}</span>`;
     if (k.disabled) st = `<span class="badge err">${t('badge.disabled')}</span>`;
-    else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')}</span>`;
-    return `<tr><td class="mono">${esc(k.id)}</td><td>${k.day_reqs || 0}</td><td>${k.day_tokens || 0}</td><td>${st}</td></tr>`;
+    else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')} ${esc(fmtDur(k.cooldown_sec))}</span>`;
+    return `<tr>
+      <td class="mono">${esc(k.id)}</td>
+      <td>${quotaCell(k.day_reqs, k.rpd)}</td>
+      <td class="mono">${String(k.day_tokens || 0)}</td>
+      <td class="mono small">${minuteCell(k)}</td>
+      <td>${st}</td>
+    </tr>`;
   }).join('');
   // 内置服务商只能停用/改 key，删除按钮置灰
   const del = ch.builtin
@@ -650,9 +699,9 @@ function renderProviderDetail() {
       ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
 
-    <h4>${t('providers.keys')}</h4>
-    ${keyRows
-      ? `<table><tr><th>${t('table.key')}</th><th>${t('table.dayReqs')}</th><th>${t('table.dayTokens')}</th><th>${t('table.status')}</th></tr>${keyRows}</table>`
+    <h4>${t('providers.keys')} <span class="pv-row-meta">${esc(resetTxt)}</span></h4>
+    ${chKeys.length
+      ? `<table><tr><th>${t('table.key')}</th><th>${t('table.quota')}</th><th>${t('table.dayTokens')}</th><th>${t('table.minute')}</th><th>${t('table.status')}</th></tr>${keyRows}</table>`
       : `<div class="channel">${t('table.keyEmpty')}</div>`}
 
     <div class="row pv-foot">
