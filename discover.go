@@ -64,7 +64,7 @@ func (r *Router) FetchModelCatalog(ctx context.Context, name string) (*ModelCata
 		return nil, errors.New("这个服务商还没填 Base URL")
 	}
 	if len(ch.Keys()) == 0 {
-		return nil, errors.New("这个服务商还没有 API Key，先填一个再拉取")
+		return nil, errors.New("这个服务商还没有保存 API Key（填完点保存；在界面点「拉取模型清单」会自动保存）")
 	}
 
 	apiKey, keyID := r.pickDiscoverKey(ch)

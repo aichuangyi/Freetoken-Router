@@ -139,6 +139,7 @@ const I18N = {
   'discover.noMatch': '没有匹配的模型',
   'discover.failed': '拉取失败：', 'discover.empty': '上游没返回任何模型',
   'discover.noBase': '先填 Base URL 再拉取', 'discover.nokey': '先填 API Key 再拉取',
+  'discover.needSave': '保存失败，没敢继续拉取',
   },
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
@@ -260,6 +261,7 @@ const I18N = {
   'discover.noMatch': 'No matching model',
   'discover.failed': 'Fetch failed: ', 'discover.empty': 'Upstream returned no models',
   'discover.noBase': 'Fill in the Base URL first', 'discover.nokey': 'Fill in an API key first',
+  'discover.needSave': 'Save failed, so the fetch was aborted',
   },
 };
 
@@ -731,7 +733,7 @@ async function persistProviders(msgEl) {
 let mm = { channel: '', all: [], checked: new Set() };
 
 async function fetchModelList(ch) {
-  const msg = detailMsg();
+  let msg = detailMsg();
   if (!ch.base_url) {
     if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.noBase'))}</span>`;
     return;
@@ -740,6 +742,16 @@ async function fetchModelList(ch) {
     if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.nokey'))}</span>`;
     return;
   }
+  // 后端读的是「已保存」的配置：刚填的 key 不先存下去，拉清单还会回「没有 API Key」。
+  // 这里顺手保存，用户点一次就够了，不用先点「保存并热重载」再回来拉。
+  if (!(await persistProviders(null))) {
+    if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.needSave'))}</span>`;
+    return;
+  }
+  // persistProviders 会整体重载 state.channels：旧对象、旧 DOM 都失效了，按名字重新取
+  ch = findChannel(ch.name);
+  msg = detailMsg();
+  if (!ch) return;
   if (msg) msg.textContent = t('discover.fetching');
   try {
     const out = await api('/api/models?channel=' + encodeURIComponent(ch.name));
@@ -1094,6 +1106,7 @@ function configPayload() {
       rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
       // 空覆盖项不提交：omitempty 只在为空 map 时省掉，留着「四项全 0」的条目没意义
       model_quotas: Object.assign({}, c.model_quotas || {}),
+      model_limits: Object.assign({}, c.model_limits || {}),
     })),
     profiles: state.profiles,
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
