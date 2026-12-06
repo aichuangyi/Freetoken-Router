@@ -134,7 +134,7 @@ const I18N = {
   'discover.fetch': '拉取模型清单', 'discover.fetching': '正在向上游拉取…',
   'discover.title': '选择要启用的模型',
   'discover.hint': '上游返回 {n} 个模型；勾选后保存。上游清单里没有的已配置模型会保留。',
-  'discover.all': '全选', 'discover.none': '清空', 'discover.search': '搜索模型名…',
+    'discover.all': '全选', 'discover.none': '清空', 'discover.search': '搜索模型名…', 'discover.allFiltered': '全选筛选结果（{n}）',
   'discover.count': '已选 {n} / {total}', 'discover.save': '保存勾选',
   'discover.noMatch': '没有匹配的模型',
   'discover.failed': '拉取失败：', 'discover.empty': '上游没返回任何模型',
@@ -256,7 +256,7 @@ const I18N = {
   'discover.fetch': 'Fetch models', 'discover.fetching': 'Fetching from upstream…',
   'discover.title': 'Pick models to enable',
   'discover.hint': '{n} models returned. Models already configured but missing upstream are kept.',
-  'discover.all': 'All', 'discover.none': 'None', 'discover.search': 'Search model name…',
+    'discover.all': 'All', 'discover.none': 'None', 'discover.search': 'Search model name…', 'discover.allFiltered': 'Select filtered ({n})',
   'discover.count': '{n} / {total} selected', 'discover.save': 'Save selection',
   'discover.noMatch': 'No matching model',
   'discover.failed': 'Fetch failed: ', 'discover.empty': 'Upstream returned no models',
@@ -785,9 +785,17 @@ function closeModelPicker() {
   $('modelsModal').classList.add('hidden');
 }
 
-function renderModelPicker() {
+// 搜索框过滤出来的模型：勾选和全选都以「看得见的这些」为准，
+// 否则输入 free 过滤后点全选，会把上游几百个模型一股脑塞进去。
+function visibleModelIds() {
   const q = $('mmSearch').value.trim().toLowerCase();
-  const list = mm.all.filter((m) => !q || m.toLowerCase().includes(q));
+  return mm.all.filter((m) => !q || m.toLowerCase().includes(q));
+}
+
+function renderModelPicker() {
+  const list = visibleModelIds();
+  // 过滤中就把按钮改写成「全选筛选结果（n）」，免得误以为选的是全部
+  $('mmAll').textContent = $('mmSearch').value.trim() ? t('discover.allFiltered', { n: list.length }) : t('discover.all');
   $('mmList').innerHTML = list.length
     ? list.map((m) => `<label class="mm-row"><input type="checkbox" data-id="${esc(m)}" ${mm.checked.has(m) ? 'checked' : ''}><span class="mono">${esc(m)}</span></label>`).join('')
     : `<div class="channel">${esc(t('discover.noMatch'))}</div>`;
@@ -1172,7 +1180,7 @@ $('mmSave').addEventListener('click', saveModelPicker);
 $('mmCancel').addEventListener('click', closeModelPicker);
 $('mmClose').addEventListener('click', closeModelPicker);
 $('mmSearch').addEventListener('input', renderModelPicker);
-$('mmAll').addEventListener('click', () => { mm.all.forEach((m) => mm.checked.add(m)); renderModelPicker(); });
+$('mmAll').addEventListener('click', () => { visibleModelIds().forEach((m) => mm.checked.add(m)); renderModelPicker(); });
 $('mmNone').addEventListener('click', () => { mm.checked.clear(); renderModelPicker(); });
 $('modelsModal').addEventListener('click', (e) => {
   if (e.target.id === 'modelsModal') closeModelPicker();
