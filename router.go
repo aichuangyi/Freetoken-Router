@@ -27,17 +27,19 @@ type Candidate struct {
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
 type Router struct {
-	mu       sync.RWMutex
-	cfg      *Config
-	stats    *StatsFile
-	quota    *Quota
-	cfgPath  string
-	cfgMtime time.Time
-	lastChk  int64 // atomic，热重载检查节流
-	dirty    atomic.Bool
-	keySeq   atomic.Uint64
-	stop     chan struct{}
-	closeOne sync.Once
+	mu        sync.RWMutex
+	cfg       *Config
+	stats     *StatsFile
+	quota     *Quota
+	cfgPath   string
+	cfgMtime  time.Time
+	lastChk   int64 // atomic，热重载检查节流
+	dirty     atomic.Bool
+	keySeq    atomic.Uint64
+	stop      chan struct{}
+	closeOne  sync.Once
+	probeMu   sync.Mutex // 探针串行化：启动自检与手动「立即体检」不并发
+	probeBusy atomic.Bool
 }
 
 func NewRouter(cfg *Config, stats *StatsFile, cfgPath string) *Router {
@@ -393,6 +395,11 @@ func (r *Router) snapshot() *StatsFile {
 	if r.stats.Daily != nil {
 		d := *r.stats.Daily
 		out.Daily = &d
+	}
+	if r.stats.Probe != nil {
+		p := *r.stats.Probe
+		p.Items = append([]ProbeItem(nil), r.stats.Probe.Items...)
+		out.Probe = &p
 	}
 	r.mu.RUnlock()
 	return out

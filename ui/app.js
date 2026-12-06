@@ -9,6 +9,7 @@ const state = {
   channels: [],
   selected: '',
   profiles: {},
+  probe: null,
   logTimer: null,
 };
 
@@ -111,6 +112,15 @@ const I18N = {
   'providers.dup': '名称已存在，换一个',
   'providers.saved': '已保存并热重载',
   'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
+  'probe.never': '未体检', 'probe.rowOk': '{ok}/{n} 个模型可用', 'probe.rowBad': '{kind} · {ok}/{n} 可用',
+  'probe.summary': '{ok}/{n} 个模型可用', 'probe.runOne': '立即体检', 'probe.runAll': '全部体检',
+  'probe.running': '体检中…', 'probe.done': '体检完成', 'probe.failed': '体检失败：',
+  'probe.justNow': '刚刚', 'probe.minAgo': '{n} 分钟前', 'probe.hourAgo': '{n} 小时前', 'probe.dayAgo': '{n} 天前',
+  'probe.banner': '体检：{n} 个服务商里 {ok} 个可用（{when}）',
+  'probe.kind.ok': '可用', 'probe.kind.auth': 'key 无效', 'probe.kind.quota': '限流',
+  'probe.kind.missing': '模型不存在', 'probe.kind.empty': '空响应', 'probe.kind.upstream': '上游故障',
+  'probe.kind.rejected': '请求被拒', 'probe.kind.timeout': '超时', 'probe.kind.neterr': '网络错误',
+  'probe.kind.skipped': '未探测',
   },
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
@@ -205,6 +215,15 @@ const I18N = {
   'providers.dup': 'That name already exists',
   'providers.saved': 'Saved and hot-reloaded',
   'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
+  'probe.never': 'Not probed yet', 'probe.rowOk': '{ok}/{n} models OK', 'probe.rowBad': '{kind} · {ok}/{n} OK',
+  'probe.summary': '{ok}/{n} models OK', 'probe.runOne': 'Probe now', 'probe.runAll': 'Probe all',
+  'probe.running': 'Probing…', 'probe.done': 'Probe finished', 'probe.failed': 'Probe failed: ',
+  'probe.justNow': 'just now', 'probe.minAgo': '{n} min ago', 'probe.hourAgo': '{n} h ago', 'probe.dayAgo': '{n} d ago',
+  'probe.banner': 'Health check: {ok}/{n} providers usable ({when})',
+  'probe.kind.ok': 'usable', 'probe.kind.auth': 'invalid key', 'probe.kind.quota': 'rate limited',
+  'probe.kind.missing': 'model missing', 'probe.kind.empty': 'empty reply', 'probe.kind.upstream': 'upstream error',
+  'probe.kind.rejected': 'request rejected', 'probe.kind.timeout': 'timeout', 'probe.kind.neterr': 'network error',
+  'probe.kind.skipped': 'skipped',
   },
 };
 
@@ -326,6 +345,8 @@ function renderStatus(s) {
       <div class="hint">${esc(hint)}</div>
     </div>`).join('');
 
+  renderProbeBanner(channels);
+
   const mode = s.route_mode || 'auto-smart';
   if ($('routePill')) {
     $('routePill').innerHTML = `${esc(t('console.routeLabel'))}<b>${esc(mode)}</b>`;
@@ -392,17 +413,131 @@ function selectedChannel() {
   return findChannel(state.selected) || state.channels[0] || null;
 }
 
-// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要
+// ---------- 体检探针：只读 /api/probe 的结果，探针本身不进路由指标 ----------
+
+function probeItemsOf(name) {
+  const rep = state.probe && state.probe.report;
+  if (!rep || !rep.items) return [];
+  return rep.items.filter((it) => it.channel === name);
+}
+
+// 单个服务商的体检汇总：全绿 / 部分可用 / 全挂
+function probeSummary(name) {
+  const items = probeItemsOf(name);
+  if (!items.length) return null;
+  const ok = items.filter((it) => it.ok).length;
+  return { ok, total: items.length, bad: items.find((it) => !it.ok) || null, items };
+}
+
+function probeKindText(kind) {
+  return t('probe.kind.' + (kind || 'skipped'));
+}
+
+function agoText(ms) {
+  if (!ms) return '';
+  const d = Math.max(0, Date.now() - ms);
+  const min = Math.floor(d / 60000);
+  if (min < 1) return t('probe.justNow');
+  if (min < 60) return t('probe.minAgo', { n: min });
+  const h = Math.floor(min / 60);
+  if (h < 24) return t('probe.hourAgo', { n: h });
+  return t('probe.dayAgo', { n: Math.floor(h / 24) });
+}
+
+async function loadProbe() {
+  try {
+    state.probe = await api('/api/probe');
+  } catch (e) {
+    state.probe = null;
+  }
+}
+
+// 手动体检：channel 为空则扫全部（启动时的那次由后端自己做）
+async function runProbe(channel) {
+  const msg = detailMsg();
+  if (msg) msg.textContent = t('probe.running');
+  try {
+    const q = channel ? '?channel=' + encodeURIComponent(channel) : '';
+    const out = await api('/api/probe' + q, { method: 'POST' });
+    state.probe = { report: out.report, running: out.running, enabled: true };
+  } catch (e) {
+    if (msg) msg.textContent = t('probe.failed') + (e.message || e);
+    return;
+  }
+  renderProviders(state.channels);
+  if (state.status) renderStatus(state.status);
+}
+
+// 详情页顶部的体检卡：绿/黄/红 + 失败原因原文（用户要能分清「模型名错了」还是「key 过期了」）
+function probeCardHtml(ch) {
+  const ps = probeSummary(ch.name);
+  const rep = state.probe && state.probe.report;
+  let cls = 'idle';
+  let body = esc(t('probe.never'));
+  let when = '';
+  if (ps) {
+    cls = ps.ok === ps.total ? 'ok' : (ps.ok > 0 ? 'warn' : 'bad');
+    when = esc(agoText(rep && rep.at));
+    body = esc(t('probe.summary', { ok: ps.ok, n: ps.total }));
+    if (ps.bad) {
+      const parts = [probeKindText(ps.bad.kind)];
+      if (ps.bad.status) parts.push('HTTP ' + ps.bad.status);
+      if (ps.bad.latency_ms) parts.push(ps.bad.latency_ms + ' ms');
+      body += '<br><span class="probe-detail">' + esc(parts.join(' · ')) + '</span>';
+      if (ps.bad.detail) body += '<br><span class="probe-detail">' + esc(ps.bad.detail) + '</span>';
+    }
+  }
+  return `<div class="probe-card ${cls}">
+      <div class="probe-text">${body}${when ? ` <span class="probe-when">${when}</span>` : ''}</div>
+      <button class="small pv-probe" data-channel="${esc(ch.name)}">${t('probe.runOne')}</button>
+    </div>`;
+}
+
+// 概览页横幅：今天几家能用（只在有结果且有不健康项时醒目）
+function renderProbeBanner(channels) {
+  const el = $('probeBanner');
+  if (!el) return;
+  const rep = state.probe && state.probe.report;
+  const list = (channels || []).filter((c) => c.enabled);
+  if (!rep || !rep.items || !list.length) {
+    el.className = 'banner hidden';
+    el.innerHTML = '';
+    return;
+  }
+  let ok = 0;
+  const dead = [];
+  list.forEach((c) => {
+    const ps = probeSummary(c.name);
+    if (!ps) return;
+    if (ps.ok === ps.total) ok++;
+    else dead.push(c.name + '（' + probeKindText((ps.bad || {}).kind) + '）');
+  });
+  el.className = 'banner ' + (dead.length ? 'warn' : 'ok');
+  el.innerHTML = `<span>${esc(t('probe.banner', { ok, n: list.length, when: agoText(rep.at) }))}</span>` +
+    (dead.length ? `<span class="banner-sub">${esc(dead.join('、'))}</span>` : '');
+}
+
+// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要 + 体检结果
 function providerRow(c, active) {
   const models = (c.models || []).length;
   const badge = c.builtin
     ? `<span class="badge on">${t('providers.builtin')}</span>`
     : `<span class="badge">${t('providers.custom')}</span>`;
+  const ps = probeSummary(c.name);
+  let probe = `<span class="pv-row-meta">${esc(t('probe.never'))}</span>`;
+  if (ps) {
+    const cls = ps.ok === ps.total ? 'ok' : (ps.ok > 0 ? 'warn' : 'bad');
+    const label = ps.ok === ps.total
+      ? t('probe.rowOk', { ok: ps.ok, n: ps.total })
+      : t('probe.rowBad', { kind: probeKindText((ps.bad || {}).kind), ok: ps.ok, n: ps.total });
+    probe = `<span class="pv-row-meta ${cls}">${esc(label)}</span>`;
+  }
   return `<button class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" data-name="${esc(c.name)}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
         <span class="pv-row-top">${esc(c.name)}${badge}</span>
         <span class="pv-row-meta">${esc(t('providers.meta', { models, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</span>
+        ${probe}
       </span>
     </button>`;
 }
@@ -466,7 +601,9 @@ function renderProviderDetail() {
     ? `<button class="small pv-del" disabled title="${esc(t('providers.builtinTip'))}">${t('providers.delete')}</button>`
     : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
 
+  const probeCard = probeCardHtml(ch);
   box.innerHTML = `
+    ${probeCard}
     <div class="detail-head">
       <div>
         <h3>${esc(ch.name)} ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}</h3>
@@ -530,6 +667,8 @@ function renderProviderDetail() {
   box.querySelectorAll('.pv-mdel').forEach((b) => {
     b.addEventListener('click', () => removeModelFromProvider(ch, b.dataset.model));
   });
+  const probeBtn = box.querySelector('.pv-probe');
+  if (probeBtn) probeBtn.addEventListener('click', () => runProbe(ch.name));
   box.querySelector('.pv-save').addEventListener('click', async () => {
     const msg = box.querySelector('.pv-msg');
     if (await persistProviders(msg)) renderProviders(state.channels);
@@ -874,6 +1013,7 @@ $('cfgAddProfile').addEventListener('click', () => {
 });
 
 $('providerAdd').addEventListener('click', openAddProvider);
+$('probeAll').addEventListener('click', () => runProbe(''));
 $('pvSave').addEventListener('click', addProvider);
 $('pvCancel').addEventListener('click', closeAddProvider);
 $('pvClose').addEventListener('click', closeAddProvider);
@@ -890,6 +1030,7 @@ applyTheme(localStorage.getItem('ftr_theme') || 'dark');
 // 启动时从 config.json 恢复语言/主题（localStorage 只负责首屏不闪）
 async function bootstrap() {
   try {
+  await loadProbe();
     const cfg = await api('/api/config');
     // 本机可直接读到 auth_token；远程访问时读不到，用设置页填的界面令牌
     if (!state.token && cfg.auth_token) state.token = cfg.auth_token;

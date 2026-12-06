@@ -118,10 +118,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	chAggs := map[string]*chAgg{}
 	for key, st := range snap.Models {
-		chName := key
-		if i := strings.IndexByte(key, ':'); i >= 0 {
-			chName = key[:i]
-		}
+		chName, _ := splitModelKey(cfg, key)
 		a := chAggs[chName]
 		if a == nil {
 			a = &chAgg{}
@@ -163,10 +160,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	// 模型按名字聚合各渠道的实测数据
 	agg := map[string]*ModelStats{}
 	for key, st := range snap.Models {
-		modelName := key
-		if i := strings.LastIndex(key, ":"); i >= 0 {
-			modelName = key[i+1:]
-		}
+		_, modelName := splitModelKey(cfg, key)
 		a := agg[modelName]
 		if a == nil {
 			a = &ModelStats{}
@@ -276,6 +270,34 @@ func (s *Server) handleAPILogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"lines": all})
+}
+
+// ---------- /api/probe 体检探针（需鉴权） ----------
+
+// handleAPIProbe GET 看最近一次体检结果，POST 立即体检（?channel=x 只测这家）
+func (s *Server) handleAPIProbe(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) && !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	s.router.maybeReload()
+	switch r.Method {
+	case http.MethodGet:
+		pc := s.router.Config().probeCfg()
+		writeJSON(w, map[string]any{
+			"report":  s.router.ProbeReport(),
+			"running": s.router.ProbeRunning(),
+			"enabled": !pc.disabled(),
+		})
+	case http.MethodPost:
+		only := strings.TrimSpace(r.URL.Query().Get("channel"))
+		// 用请求自身的 ctx：用户关窗即取消，不留 90 秒挂起请求
+		rep, ok := s.router.ProbeAll(r.Context(), "manual", only)
+		writeJSON(w, map[string]any{"report": rep, "running": !ok})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
 }
 
 // ---------- /api/config 读写（写需鉴权） ----------

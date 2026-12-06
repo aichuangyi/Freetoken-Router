@@ -19,6 +19,7 @@ type Config struct {
 	RouteMode   string                  `json:"route_mode,omitempty"`   // auto-smart / auto-balance / auto-fast
 	Channels    []Channel               `json:"channels"`
 	Profiles    map[string]ModelProfile `json:"profiles"`
+	Probe       *ProbeConfig            `json:"probe,omitempty"` // 可选：启动体检探针
 }
 
 func (c *Config) Address() string {
@@ -109,6 +110,7 @@ type StatsFile struct {
 	Models map[string]*ModelStats `json:"models"`
 	Keys   map[string]*KeyStats   `json:"keys"`
 	Daily  *DailyStat             `json:"daily,omitempty"`
+	Probe  *ProbeReport           `json:"probe,omitempty"` // 最近一次体检结果，只由 probe.go 整份替换
 }
 
 // ---------- OpenAI 请求/响应 ----------

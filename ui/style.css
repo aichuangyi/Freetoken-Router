@@ -403,3 +403,45 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .modal-head h3 { margin: 0; }
 .modal-card .row { align-items: center; margin-top: 14px; }
+
+/* 体检探针：详情页顶部卡片 + 概览横幅 + 左栏状态色 */
+.probe-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.probe-card.ok { border-left-color: var(--green); }
+.probe-card.warn { border-left-color: #d9a13b; }
+.probe-card.bad { border-left-color: var(--red); }
+.probe-card .probe-text { line-height: 1.5; }
+.probe-card .probe-detail { color: var(--muted); font-size: 12px; }
+.probe-card .probe-when { color: var(--muted); font-size: 12px; margin-left: 6px; }
+.probe-card .pv-probe { flex: none; }
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+}
+.banner.ok { border-left: 3px solid var(--green); }
+.banner.warn { border-left: 3px solid #d9a13b; }
+.banner .banner-sub { color: var(--muted); font-size: 12px; }
+
+.pv-row-meta.ok { color: var(--green); }
+.pv-row-meta.warn { color: #d9a13b; }
+.pv-row-meta.bad { color: var(--red); }

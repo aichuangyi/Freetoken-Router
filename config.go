@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +18,8 @@ func loadConfigFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 记事本等 Windows 编辑器常给 UTF-8 加 BOM，json.Unmarshal 会直接报错；这里先剥掉
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	cfg := &Config{Port: 34567}
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, err

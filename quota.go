@@ -29,6 +29,10 @@ type Quota struct {
 	keys      map[string]*KeyStats
 }
 
+// dayKey 用 UTC 日期：Groq / Gemini 的免费额度都在 UTC 零点重置，
+// 用本地日期算会差 8 小时，导致重置后仍被判成「今天已用完」。
+func dayKey(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
 func newQuota(keys map[string]*KeyStats) *Quota {
 	if keys == nil {
 		keys = map[string]*KeyStats{}
@@ -47,7 +51,7 @@ func (q *Quota) st(keyID string) *KeyStats {
 		ks = &KeyStats{}
 		q.keys[keyID] = ks
 	}
-	today := time.Now().Format("2006-01-02")
+	today := dayKey(time.Now())
 	if ks.Day != today {
 		ks.Day = today
 		ks.DayReqs = 0

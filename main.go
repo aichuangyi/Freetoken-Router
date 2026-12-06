@@ -40,6 +40,7 @@ func main() {
 	mux.HandleFunc("/api/stats", srv.handleAPIStats)
 	mux.HandleFunc("/api/config", srv.handleAPIConfig)
 	mux.HandleFunc("/api/logs", srv.handleAPILogs)
+	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),
@@ -57,6 +58,12 @@ func main() {
 		os.Exit(1)
 	}
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+
+	// 体检探针：先让窗口出来，再在后台扫一轮（只扫这一次，之后靠界面手动触发）
+	go func() {
+		time.Sleep(2 * time.Second)
+		router.ProbeAll(context.Background(), "startup", "")
+	}()
 
 	var stopOnce sync.Once
 	stop := make(chan struct{})
