@@ -22,7 +22,7 @@ func TestStatusQuotaView(t *testing.T) {
 		Channels: []Channel{{
 			Name: "q", BaseURL: up.URL, APIKeys: []string{"k1"},
 			Models: []string{"m"}, Enabled: true,
-			RPD: 1000, RPM: 60, TPM: 5000,
+			RPD: 1000, RPM: 60, TPM: 5000, TPD: 4000,
 		}},
 		Profiles: map[string]ModelProfile{"m": {Capability: 70, SpeedTier: "medium"}},
 	}
@@ -66,7 +66,7 @@ func TestStatusQuotaView(t *testing.T) {
 	}
 	k := keys[0].(map[string]any)
 	for field, want := range map[string]float64{
-		"rpd": 1000, "rpm": 60, "tpm": 5000,
+		"rpd": 1000, "rpm": 60, "tpm": 5000, "tpd": 4000,
 	} {
 		if got, _ := k[field].(float64); got != want {
 			t.Errorf("%s = %v，want %v", field, k[field], want)

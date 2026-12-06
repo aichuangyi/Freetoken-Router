@@ -80,7 +80,7 @@ const I18N = {
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
     'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys（逗号分隔）', 'settings.models': '模型（逗号分隔）',
-    'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）',
+    'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）', 'settings.tpd': 'TPD（0=不限）',
     'settings.enable': '启用', 'settings.profileName': '模型', 'settings.profileCap': '能力分',
     'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新服务商',
   'common.refresh': '刷新', 'common.cancel': '取消',
@@ -99,6 +99,8 @@ const I18N = {
   'providers.basic': '基础配置',
   'providers.models': '模型',
   'providers.keys': 'Key 池',
+  'providers.modelQuota': '按模型配额',
+  'providers.modelQuotaTip': '留空 = 沿用渠道级',
   'providers.save': '保存并热重载',
   'providers.modelAdd': '+ 添加模型',
   'providers.modelInputPh': '模型名，多个用逗号分隔',
@@ -193,7 +195,7 @@ const I18N = {
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys (comma separated)', 'settings.models': 'Models (comma separated)',
-    'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)',
+    'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)', 'settings.tpd': 'TPD (0 = unlimited)',
     'settings.enable': 'Enabled', 'settings.profileName': 'Model', 'settings.profileCap': 'Capability',
     'settings.profileTier': 'Speed tier', 'settings.noProfiles': 'No profiles yet', 'settings.newChannel': 'New channel',
   'common.refresh': 'Refresh', 'common.cancel': 'Cancel',
@@ -212,6 +214,8 @@ const I18N = {
   'providers.basic': 'Basics',
   'providers.models': 'Models',
   'providers.keys': 'Key pool',
+  'providers.modelQuota': 'Per-model quota',
+  'providers.modelQuotaTip': 'blank = use the provider-level value',
   'providers.save': 'Save and hot-reload',
   'providers.modelAdd': '+ Add model',
   'providers.modelInputPh': 'Model name, comma separated',
@@ -656,7 +660,7 @@ function renderProviderDetail() {
     return `<tr>
       <td class="mono">${esc(k.id)}</td>
       <td>${quotaCell(k.day_reqs, k.rpd)}</td>
-      <td class="mono">${String(k.day_tokens || 0)}</td>
+      <td>${quotaCell(k.day_tokens, k.tpd)}</td>
       <td class="mono small">${minuteCell(k)}</td>
       <td>${st}</td>
     </tr>`;
@@ -688,6 +692,7 @@ function renderProviderDetail() {
       <label>${t('settings.rpm')}<input data-k="rpm" type="number" value="${ch.rpm || 0}"></label>
       <label>${t('settings.rpd')}<input data-k="rpd" type="number" value="${ch.rpd || 0}"></label>
       <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm || 0}"></label>
+      <label>${t('settings.tpd')}<input data-k="tpd" type="number" value="${ch.tpd || 0}"></label>
     </div>
 
     <h4>${t('providers.models')} <button class="small pv-fetch">${t('discover.fetch')}</button></h4>
@@ -698,6 +703,8 @@ function renderProviderDetail() {
     ${models.length
       ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
+
+    ${models.length ? modelQuotaHtml(ch, models) : ''}
 
     <h4>${t('providers.keys')} <span class="pv-row-meta">${esc(resetTxt)}</span></h4>
     ${chKeys.length
@@ -714,8 +721,20 @@ function renderProviderDetail() {
     inp.addEventListener('input', () => {
       const k = inp.dataset.k;
       if (k === 'api_keys') ch.apiKeys = splitList(inp.value);
-      else if (['rpm', 'rpd', 'tpm'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
+      else if (['rpm', 'rpd', 'tpm', 'tpd'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
       else ch[k] = inp.value.trim();
+    });
+  });
+  // 按模型配额就地写回：四项都空就把该模型从 model_quotas 里删掉，
+  // 免得存下一个「全是 0」的条目，让人以为那是不限、其实是没覆盖
+  box.querySelectorAll('input[data-mq]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const model = inp.dataset.mq;
+      if (!ch.model_quotas) ch.model_quotas = {};
+      const q = Object.assign({}, ch.model_quotas[model] || {});
+      q[inp.dataset.mqk] = Math.max(0, parseInt(inp.value, 10) || 0);
+      if (['rpm', 'rpd', 'tpm', 'tpd'].some((k) => q[k] > 0)) ch.model_quotas[model] = q;
+      else delete ch.model_quotas[model];
     });
   });
   box.querySelector('.pv-en').addEventListener('change', async (e) => {
@@ -739,6 +758,18 @@ function renderProviderDetail() {
     const msg = box.querySelector('.pv-msg');
     if (await persistProviders(msg)) renderProviders(state.channels);
   });
+}
+
+// 按模型配额表：只写想覆盖的字段，其余留空即沿用渠道级
+function modelQuotaHtml(ch, models) {
+  const mq = ch.model_quotas || {};
+  const cell = (m, k) => {
+    const v = ((mq[m] || {})[k]) || '';
+    return `<td><input class="mq-in" data-mq="${esc(m)}" data-mqk="${k}" type="number" min="0" placeholder="—" value="${v}"></td>`;
+  };
+  const rows = models.map((m) => `<tr><td class="mono">${esc(m)}</td>${cell(m, 'rpm')}${cell(m, 'rpd')}${cell(m, 'tpm')}${cell(m, 'tpd')}</tr>`).join('');
+  return `<h4>${t('providers.modelQuota')} <span class="pv-row-meta">${t('providers.modelQuotaTip')}</span></h4>
+    <table class="mq-table"><tr><th>${t('table.model')}</th><th>RPM</th><th>RPD</th><th>TPM</th><th>TPD</th></tr>${rows}</table>`;
 }
 
 function detailMsg() {
@@ -1032,7 +1063,8 @@ async function loadConfig() {
     apiKeys: (c.api_keys && c.api_keys.length ? c.api_keys : (c.api_key ? [c.api_key] : [])).slice(),
     models: (c.models || []).slice(),
     enabled: !!c.enabled,
-    rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
+    rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
+    model_quotas: Object.assign({}, c.model_quotas || {}),
   }));
   state.profiles = Object.assign({}, cfg.profiles || {});
   if (cfg.language) applyLanguage(cfg.language);
@@ -1107,7 +1139,9 @@ function configPayload() {
       models: c.models,
       enabled: !!c.enabled,
       builtin: !!c.builtin,
-      rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
+      rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
+      // 空覆盖项不提交：omitempty 只在为空 map 时省掉，留着「四项全 0」的条目没意义
+      model_quotas: Object.assign({}, c.model_quotas || {}),
     })),
     profiles: state.profiles,
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开

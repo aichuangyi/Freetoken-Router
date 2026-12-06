@@ -86,6 +86,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		RPD         int    `json:"rpd"`
 		RPM         int    `json:"rpm"`
 		TPM         int    `json:"tpm"`
+		TPD         int    `json:"tpd"`
 		RPMUsed     int    `json:"rpm_used"`
 		TPMUsed     int    `json:"tpm_used"`
 	}
@@ -167,6 +168,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 				RPD:         ch.RPD,
 				RPM:         ch.RPM,
 				TPM:         ch.TPM,
+				TPD:         ch.TPD,
 				RPMUsed:     rpmUsed,
 				TPMUsed:     tpmUsed,
 			})

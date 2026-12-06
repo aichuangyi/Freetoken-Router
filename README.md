@@ -79,11 +79,15 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
       "name": "gemini",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "api_keys": ["key1", "key2"],
-      "models": ["gemini-2.5-flash"],
+      "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
       "enabled": true,
       "rpm": 15,
       "rpd": 1500,
-      "tpm": 0
+      "tpm": 0,
+      "tpd": 0,
+      "model_quotas": {
+        "gemini-2.5-pro": { "rpd": 50, "tpd": 100000 }
+      }
     }
   ],
   "profiles": {
@@ -96,7 +100,8 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 - **`auth_token`**：客户端口令，交给 Cherry Studio 等客户端当 API Key 用；留空则 `/v1/*` 不校验。**不要**把它当管理员口令用
 - **`admin_token`**：管理员口令，保护 `/api/config`、`/api/status`、`/api/logs` 等界面接口；留空时回落用 `auth_token`
 - **`api_keys`**：key 池。注意**额度按账号/项目计**：同一账号下的多把 key 共用同一份额度，只有不同账号的 key 才能真正叠加；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${GEMINI_KEY}"`），配置文件里保留占位字面量、只在发请求时展开，所以在界面点保存不会把它落成明文；形似模板占位（`你的_`、`your_`、`xxx` 等）的 key 会被忽略并使该渠道停用
-- **`rpm` / `rpd` / `tpm`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道
+- **`rpm` / `rpd` / `tpm` / `tpd`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token / 每天 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道。日窗口按 **UTC 日期**归零（Groq / Gemini 的免费额度都是 UTC 零点重置）
+- **`model_quotas`**：按模型覆盖额度，键是模型名、值同 `rpm/rpd/tpm/tpd`，**没写的字段不加模型级限制**。两层同时生效：key 级是全渠道所有模型共享的那份，模型级只在该模型维度单独计 —— 所以 `{ "rpd": 50 }` 的意思是「这个模型在此渠道下每天最多 50 次，且不吃别的模型的额度」。模型级计数**只在内存里**，重启后当天进度清零（宁可多试几次再吃 429，也不虚报可用）
 - **`capability`**：0-100 能力分；**`speed_tier`**：`ultra/fast/medium/slow`，仅作为无实测数据时的兜底
 
 ### 内置服务商（模板自带，界面上不可删除）
@@ -233,7 +238,7 @@ Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已�
 - [ ] `Channel.weight` 字段落地（加权分配）或从模板移除
 - [ ] 配置一键导出/导入（目前只能改 `config.json` 或走界面保存）
 - [x] 「体检探针」v0.4：启动时对每个已启用服务商的每个模型发一次极小真实请求，结果标在「模型」页左列表与详情页；手动「立即体检」可复扫（只写 probe 结果与 key 级配额，不碰路由指标）
-- [ ] 配额粒度改为 `channel:model`（Groq 同一渠道下 70B 与 8B 的 RPD 差十倍，目前共用一个 `rpd`），并补 `tpd` 每日 token 上限
+- [x] 「配额粒度」v0.5：支持 `model_quotas` 按 `channel:model` 单独限额，并补 `tpd` 每日 token 上限（日窗口按 UTC 零点重置）
 - [ ] 设置页增加 `admin_token` 输入框（当前只能手改 `config.json`）
 - [ ] `weight` 加权分配落地，或从模板和界面里移除
 - [ ] `go test -race` 与 100 goroutine 同别名压测（本机无 gcc，需 CI 或装 mingw-w64）
