@@ -140,7 +140,8 @@ func (r *Router) pickDiscoverKey(ch *Channel) (apiKey, keyID string) {
 		if fallbackID == "" {
 			fallbackKey, fallbackID = eff, id
 		}
-		if r.quota.Available(ch, id, now) {
+		// 拉清单不针对某个模型：只按渠道级额度（含 tpd）判断 key 能不能用
+		if r.quota.Available(ch, "", id, now) {
 			return eff, id
 		}
 	}

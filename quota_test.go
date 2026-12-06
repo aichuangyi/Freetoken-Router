@@ -33,18 +33,17 @@ func TestMinuteUsage(t *testing.T) {
 	ch := &Channel{Name: "t", RPD: 100, RPM: 10, TPM: 0}
 	key := keyIDFor("t", "k1")
 	now := time.Now().UnixMilli()
-
 	reqs, tokens := q.MinuteUsage(key, now)
 	if reqs != 0 || tokens != 0 {
 		t.Fatalf("空窗口应为 0/0，得到 %d/%d", reqs, tokens)
 	}
 	for i := 0; i < 3; i++ {
-		if !q.Reserve(ch, key, now) {
+		if !q.Reserve(ch, "", key, now) {
 			t.Fatalf("第 %d 次 Reserve 失败", i+1)
 		}
 	}
-	q.AddTokens(key, 120)
-	q.AddTokens(key, 80)
+	q.AddTokens(ch, "", key, 120)
+	q.AddTokens(ch, "", key, 80)
 
 	reqs, tokens = q.MinuteUsage(key, now)
 	if reqs != 3 || tokens != 200 {
@@ -57,5 +56,74 @@ func TestMinuteUsage(t *testing.T) {
 	// 窗口滑过之后归零
 	if reqs, tokens := q.MinuteUsage(key, now+61_000); reqs != 0 || tokens != 0 {
 		t.Fatalf("窗口外应为 0/0，得到 %d/%d", reqs, tokens)
+	}
+}
+
+// 模型级额度必须互相隔离：A 模型用完不能连累同渠道的 B 模型
+func TestModelQuotaIsolation(t *testing.T) {
+	q := newQuota(nil)
+	ch := &Channel{
+		Name:        "t",
+		RPD:         100, // 渠道级照旧生效，且是全模型共享的一份
+		ModelQuotas: map[string]ModelQuota{"a": {RPD: 1}},
+	}
+	key := keyIDFor("t", "k1")
+	now := time.Now().UnixMilli()
+
+	if !q.Reserve(ch, "a", key, now) {
+		t.Fatal("a 第一次应放行")
+	}
+	if q.Reserve(ch, "a", key, now) {
+		t.Fatal("a 的当日额度 1 已用完，第二次应拒绝")
+	}
+	if !q.Reserve(ch, "b", key, now) {
+		t.Fatal("b 没配模型额度，不该被 a 的额度连累")
+	}
+	// key 级仍按渠道额度累计：a/b 各一次 = 2
+	if got := q.SnapshotKeys()[key].DayReqs; got != 2 {
+		t.Fatalf("key 级 DayReqs = %d，want 2", got)
+	}
+	if r, _ := q.ModelDayUsage(key, "a"); r != 1 {
+		t.Fatalf("a 的模型级用量 = %d，want 1", r)
+	}
+	if r, tk := q.ModelDayUsage(key, "b"); r != 0 || tk != 0 {
+		t.Fatalf("b 没配额度，不该有模型级计数，得到 %d/%d", r, tk)
+	}
+}
+
+// 模型级 TPD：token 到上限后拒该模型，但仍不影响其它模型
+func TestModelQuotaTPD(t *testing.T) {
+	q := newQuota(nil)
+	ch := &Channel{Name: "t", ModelQuotas: map[string]ModelQuota{"a": {TPD: 100}}}
+	key := keyIDFor("t", "k1")
+	now := time.Now().UnixMilli()
+
+	if !q.Reserve(ch, "a", key, now) {
+		t.Fatal("首次应放行")
+	}
+	q.AddTokens(ch, "a", key, 100)
+	if q.Available(ch, "a", key, now) {
+		t.Fatal("a 的 TPD 已满，应判不可用")
+	}
+	if !q.Available(ch, "b", key, now) {
+		t.Fatal("b 不该受 a 的 TPD 影响")
+	}
+	if r, tk := q.ModelDayUsage(key, "a"); r != 1 || tk != 100 {
+		t.Fatalf("a 的用量 = %d/%d，want 1/100", r, tk)
+	}
+}
+
+// 渠道级额度仍是硬顶：模型覆盖值更大也不能突破共享的那份
+func TestChannelQuotaIsSharedCap(t *testing.T) {
+	q := newQuota(nil)
+	ch := &Channel{Name: "t", RPD: 1, ModelQuotas: map[string]ModelQuota{"a": {RPD: 10}}}
+	key := keyIDFor("t", "k1")
+	now := time.Now().UnixMilli()
+
+	if !q.Reserve(ch, "a", key, now) {
+		t.Fatal("首次应放行")
+	}
+	if q.Reserve(ch, "b", key, now) {
+		t.Fatal("渠道级 RPD=1 已用完，换模型也应拒绝")
 	}
 }

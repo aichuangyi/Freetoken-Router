@@ -224,7 +224,7 @@ func (r *Router) probeOne(ctx context.Context, ch *Channel, model string, pc Pro
 			continue // ${ENV} 没配：跳过这把
 		}
 		id := keyIDFor(ch.Name, k)
-		if !r.quota.Available(ch, id, now) {
+		if !r.quota.Available(ch, model, id, now) {
 			continue
 		}
 		apiKey, keyID = eff, id
@@ -237,7 +237,7 @@ func (r *Router) probeOne(ctx context.Context, ch *Channel, model string, pc Pro
 	}
 
 	// 记账：探针真的消耗额度，必须占一次配额
-	if !r.quota.Reserve(ch, keyID, time.Now().UnixMilli()) {
+	if !r.quota.Reserve(ch, model, keyID, time.Now().UnixMilli()) {
 		it.Kind = "skipped"
 		it.Detail = "本地配额已用尽，未发请求"
 		return it
@@ -280,7 +280,7 @@ func (r *Router) probeOne(ctx context.Context, ch *Channel, model string, pc Pro
 		r.quota.DisableKey(keyID)
 	}
 	if n := usageTokens(data); n > 0 {
-		r.quota.AddTokens(keyID, n)
+		r.quota.AddTokens(ch, model, keyID, n)
 	}
 	return it
 }

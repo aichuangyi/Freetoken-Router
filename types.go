@@ -47,6 +47,42 @@ type Channel struct {
 	RPM     int      `json:"rpm,omitempty"` // 每分钟请求上限，0 = 不限
 	RPD     int      `json:"rpd,omitempty"` // 每 key 每天请求上限，0 = 不限
 	TPM     int      `json:"tpm,omitempty"` // 每分钟 token 上限，0 = 不限
+	TPD     int      `json:"tpd,omitempty"` // 每 key 每天 token 上限，0 = 不限
+	// 按模型覆盖额度（可选）：配了哪个模型，那个模型就按自己的额度单独计
+	ModelQuotas map[string]ModelQuota `json:"model_quotas,omitempty"`
+}
+
+// ModelQuota 按模型覆盖额度：不少免费额度（如 Gemini 免费层）是「同一把 key、每个模型单独计量」，
+// 只按 key 记总量会让一个模型把额度吃光，或者明明某个模型还有量却被整体判死。
+// 未写的字段（0）表示该字段不加模型级限制，渠道级那道照旧生效（两层都要过）。
+type ModelQuota struct {
+	RPM int `json:"rpm,omitempty"`
+	RPD int `json:"rpd,omitempty"`
+	TPM int `json:"tpm,omitempty"`
+	TPD int `json:"tpd,omitempty"`
+}
+
+// QuotaLimits 返回某模型「对外展示」的有效额度（模型覆盖项优先；0 = 视为不限）。
+// 注意：路由闸门不要用它 —— 渠道级计数器是所有模型共享的，拿覆盖值去卡会连坐同渠道其它模型。
+func (c *Channel) QuotaLimits(model string) (rpm, rpd, tpm, tpd int) {
+	rpm, rpd, tpm, tpd = c.RPM, c.RPD, c.TPM, c.TPD
+	mq, ok := c.ModelQuotas[model]
+	if !ok {
+		return rpm, rpd, tpm, tpd
+	}
+	if mq.RPM > 0 {
+		rpm = mq.RPM
+	}
+	if mq.RPD > 0 {
+		rpd = mq.RPD
+	}
+	if mq.TPM > 0 {
+		tpm = mq.TPM
+	}
+	if mq.TPD > 0 {
+		tpd = mq.TPD
+	}
+	return rpm, rpd, tpm, tpd
 }
 
 // Keys 返回去重后的可用 key 列表（api_keys 优先，兼容单个 api_key）

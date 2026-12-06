@@ -119,7 +119,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 		// 内层重试同一渠道的其它 key：key 池的价值就在这里
 		for attempts < maxAttempts {
 			now := time.Now().UnixMilli()
-			key, keyID, ok := s.router.pickKey(cand.Channel, now)
+			key, keyID, ok := s.router.pickKey(cand.Channel, cand.Model, now)
 			if !ok {
 				break // 该渠道没有可用 key，换下一个候选
 			}
@@ -160,7 +160,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				s.router.reportFailure(cand.Key)
 				lastErr = fmt.Sprintf("upstream %d: %s", status, snippet)
 				log.Printf("[route] %s 返回 %d，禁用该 key", cand.Key, status)
-				if s.router.anyKeyAvailable(cand.Channel, time.Now().UnixMilli()) {
+				if s.router.anyKeyAvailable(cand.Channel, cand.Model, time.Now().UnixMilli()) {
 					continue
 				}
 				break
@@ -175,7 +175,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				lastErr = fmt.Sprintf("upstream %d: %s", status, snippet)
 				// 429 是 key 级限流：同渠道还有其它 key 就先换 key，用尽才换候选
 				if status == http.StatusTooManyRequests && attempts < maxAttempts &&
-					s.router.anyKeyAvailable(cand.Channel, time.Now().UnixMilli()) {
+					s.router.anyKeyAvailable(cand.Channel, cand.Model, time.Now().UnixMilli()) {
 					log.Printf("[route] %s 返回 %d，同渠道换 key 重试", cand.Key, status)
 					continue
 				}
@@ -223,7 +223,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			}
 			s.router.reportSuccess(cand.Key, chatReq.Stream, rr.ttftMs, rr.ttfbMs, rr.tps, rr.tokens)
 			if rr.tokens > 0 {
-				s.router.quota.AddTokens(cand.KeyID, rr.tokens)
+				s.router.quota.AddTokens(cand.Channel, cand.Model, cand.KeyID, rr.tokens)
 			}
 			return
 		}

@@ -133,10 +133,11 @@ func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
 		if !ch.Enabled {
 			continue
 		}
-		if !r.anyKeyAvailable(ch, now) {
-			continue
-		}
 		for _, m := range ch.Models {
+			// 按模型看配额：配了 model_quotas 的渠道里，A 模型用完不代表 B 也不能用
+			if !r.anyKeyAvailable(ch, m, now) {
+				continue
+			}
 			st := r.stats.Models[ch.Name+":"+m]
 			if st != nil && st.CooldownUntil > now {
 				continue
@@ -195,7 +196,7 @@ func (r *Router) directCandidates(model string) []Candidate {
 				break
 			}
 		}
-		if !found || !r.anyKeyAvailable(ch, now) {
+		if !found || !r.anyKeyAvailable(ch, model, now) {
 			continue
 		}
 		st := r.stats.Models[ch.Name+":"+model]
@@ -253,9 +254,9 @@ func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *
 }
 
 // anyKeyAvailable 该渠道是否至少有一把 key 还有配额
-func (r *Router) anyKeyAvailable(ch *Channel, now int64) bool {
+func (r *Router) anyKeyAvailable(ch *Channel, model string, now int64) bool {
 	for _, k := range ch.Keys() {
-		if r.quota.Available(ch, keyIDFor(ch.Name, k), now) {
+		if r.quota.Available(ch, model, keyIDFor(ch.Name, k), now) {
 			return true
 		}
 	}
@@ -264,7 +265,7 @@ func (r *Router) anyKeyAvailable(ch *Channel, now int64) bool {
 
 // pickKey 选一把当前可用的 key 并占用配额。
 // 起点按原子计数器轮转：否则永远第一把 key 被打满 → 429 → 冷却 → 又回到它，429 呈锯齿
-func (r *Router) pickKey(ch *Channel, now int64) (key, keyID string, ok bool) {
+func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID string, ok bool) {
 	keys := ch.Keys()
 	if len(keys) == 0 {
 		return "", "", false
@@ -273,7 +274,7 @@ func (r *Router) pickKey(ch *Channel, now int64) (key, keyID string, ok bool) {
 	for i := 0; i < len(keys); i++ {
 		k := keys[(start+i)%len(keys)]
 		id := keyIDFor(ch.Name, k)
-		if r.quota.Reserve(ch, id, now) {
+		if r.quota.Reserve(ch, model, id, now) {
 			return k, id, true
 		}
 	}
