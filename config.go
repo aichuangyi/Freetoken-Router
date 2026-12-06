@@ -59,7 +59,7 @@ func loadConfigFile(path string) (*Config, error) {
 
 // builtinProviders 是 config.json 模板自带的厂商。界面上可以停用、可以改 key，
 // 但不允许删除，避免误删后找不回来；自己添加的服务商可随时删除。
-var builtinProviders = []string{"gemini", "groq", "siliconflow", "openrouter", "sensenova", "agnes", "tokenrouter", "qiniu"}
+var builtinProviders = []string{"openrouter", "sensenova", "agnes", "tokenrouter", "qiniu"}
 
 func isBuiltinProvider(name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))

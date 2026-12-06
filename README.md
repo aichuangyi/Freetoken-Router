@@ -51,7 +51,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 也可以把 `model` 填成 `auto`（或留空），就会按 Settings 里的「默认路由模式」（默认 `auto-smart`）处理；默认模式可在设置页改，改动会写入 `config.json` 的 `route_mode` 字段并即时生效。
 
-也可以直接填具体模型名（如 `gemini-2.5-flash`），网关会跨渠道找提供该模型的渠道并转发。
+也可以直接填具体模型名（如 `deepseek-ai/DeepSeek-V3`），网关会跨渠道找提供该模型的渠道并转发。
 
 ## 失败与重试
 
@@ -76,22 +76,22 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
   "auth_token": "",
   "channels": [
     {
-      "name": "gemini",
-      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "name": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
       "api_keys": ["key1", "key2"],
-      "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+      "models": ["model-a", "model-b"],
       "enabled": true,
       "rpm": 15,
       "rpd": 1500,
       "tpm": 0,
       "tpd": 0,
       "model_quotas": {
-        "gemini-2.5-pro": { "rpd": 50, "tpd": 100000 }
+        "model-b": { "rpd": 50, "tpd": 100000 }
       }
     }
   ],
   "profiles": {
-    "gemini-2.5-flash": { "capability": 85, "speed_tier": "fast" }
+    "model-a": { "capability": 85, "speed_tier": "fast" }
   }
 }
 ```
@@ -99,8 +99,8 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 - **`listen` / `port`**：监听地址与端口。默认只监听回环；改成 `0.0.0.0` 暴露到局域网时**必须设置 `admin_token`（或 `auth_token`）**，否则程序拒绝启动并弹框提示
 - **`auth_token`**：客户端口令，交给 Cherry Studio 等客户端当 API Key 用；留空则 `/v1/*` 不校验。**不要**把它当管理员口令用
 - **`admin_token`**：管理员口令，保护 `/api/config`、`/api/status`、`/api/logs` 等界面接口；留空时回落用 `auth_token`
-- **`api_keys`**：key 池。注意**额度按账号/项目计**：同一账号下的多把 key 共用同一份额度，只有不同账号的 key 才能真正叠加；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${GEMINI_KEY}"`），配置文件里保留占位字面量、只在发请求时展开，所以在界面点保存不会把它落成明文；形似模板占位（`你的_`、`your_`、`xxx` 等）的 key 会被忽略并使该渠道停用
-- **`rpm` / `rpd` / `tpm` / `tpd`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token / 每天 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道。日窗口按 **UTC 日期**归零（Groq / Gemini 的免费额度都是 UTC 零点重置）
+- **`api_keys`**：key 池。注意**额度按账号/项目计**：同一账号下的多把 key 共用同一份额度，只有不同账号的 key 才能真正叠加；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${OPENROUTER_KEY}"`），配置文件里保留占位字面量、只在发请求时展开，所以在界面点保存不会把它落成明文；形似模板占位（`你的_`、`your_`、`xxx` 等）的 key 会被忽略并使该渠道停用
+- **`rpm` / `rpd` / `tpm` / `tpd`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token / 每天 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道。日窗口按 **UTC 日期**归零（OpenRouter、OpenAI 等主流服务商的免费额度都是 UTC 零点重置）
 - **`model_quotas`**：按模型覆盖额度，键是模型名、值同 `rpm/rpd/tpm/tpd`，**没写的字段不加模型级限制**。两层同时生效：key 级是全渠道所有模型共享的那份，模型级只在该模型维度单独计 —— 所以 `{ "rpd": 50 }` 的意思是「这个模型在此渠道下每天最多 50 次，且不吃别的模型的额度」。模型级计数**只在内存里**，重启后当天进度清零（宁可多试几次再吃 429，也不虚报可用）
 - **`capability`**：0-100 能力分；**`speed_tier`**：`ultra/fast/medium/slow`，仅作为无实测数据时的兜底
 
@@ -108,16 +108,13 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 | 名称 | Base URL | 备注 |
 |---|---|---|
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | 预置模型，填 key 即可启用 |
-| `groq` | `https://api.groq.com/openai/v1` | 预置模型，填 key 即可启用 |
-| `siliconflow` | `https://api.siliconflow.cn/v1` | 预置模型，填 key 即可启用 |
 | `openrouter` | `https://openrouter.ai/api/v1` | 需自己填模型名 |
 | `sensenova`（商汤） | `https://token.sensenova.cn/v1` | 需自己填模型名 |
 | `agnes` | `https://api.agnes-ai.cn/v1` | 需自己填模型名 |
 | `tokenrouter` | `https://api.tokenrouter.com/v1` | 需自己填模型名 |
 | `qiniu`（七牛云） | `https://api.qnaigc.com/v1` | 需自己填模型名 |
 
-模板里后 5 个服务商的 `api_keys` 与 `models` 故意留空（空 key 或空模型的服务商会自动停用，不会造成"看着在线、一发就失败"）。填法：打开「模型」页 → 左侧选中服务商 → 右侧填 `API Keys` → 在「模型」区点「+ 添加模型」填模型名 → 「保存并热重载」。要加清单外的服务商，点右上角「+ 添加自定义服务商」。
+模板里 5 个内置服务商的 `api_keys` 与 `models` 故意留空（空 key 或空模型的服务商会自动停用，不会造成"看着在线、一发就失败"）。填法：打开「模型」页 → 左侧选中服务商 → 右侧填 `API Keys` → 在「模型」区点「拉取模型清单」自动获取上游模型（拉不到时用「+ 添加模型」手填）→ 「保存并热重载」。要加清单外的服务商，点右上角「+ 添加自定义服务商」。
 
 能力分参考：
 
