@@ -50,6 +50,9 @@ type Channel struct {
 	TPD     int      `json:"tpd,omitempty"` // 每 key 每天 token 上限，0 = 不限
 	// 按模型覆盖额度（可选）：配了哪个模型，那个模型就按自己的额度单独计
 	ModelQuotas map[string]ModelQuota `json:"model_quotas,omitempty"`
+	// 按模型记上游窗口（可选）：拉取模型清单能自动填，路由时按请求大小跳过装不下的候选。
+	// 这两个数各家各模型都不一样，写死一个全局值必然出错。
+	ModelLimits map[string]ModelLimits `json:"model_limits,omitempty"`
 }
 
 // ModelQuota 按模型覆盖额度：不少免费额度（如 Gemini 免费层）是「同一把 key、每个模型单独计量」，
@@ -83,6 +86,37 @@ func (c *Channel) QuotaLimits(model string) (rpm, rpd, tpm, tpd int) {
 		tpd = mq.TPD
 	}
 	return rpm, rpd, tpm, tpd
+}
+
+// ModelLimits 上游模型的实际窗口能力。免费档的候选换来换去（128k 用完可能只剩 64k），
+// 所以这两个数属于「每个渠道每个模型」，不能当全局常量。
+//   - Context：上下文窗口（token），0 = 未知（不拦，交上游判）
+//   - MaxOut：单次最大输出（token），0 = 未知（不改写客户端传的 max_tokens）
+type ModelLimits struct {
+	Context int `json:"context,omitempty"`
+	MaxOut  int `json:"max_out,omitempty"`
+}
+
+// LimitsOf 返回某模型的窗口；没配过就是零值（未知）
+func (c *Channel) LimitsOf(model string) ModelLimits {
+	if c.ModelLimits == nil {
+		return ModelLimits{}
+	}
+	return c.ModelLimits[model]
+}
+
+// SetLimits 记下某模型的窗口；两个数都 <= 0 时删掉这条，避免配置里堆垃圾
+func (c *Channel) SetLimits(model string, lim ModelLimits) {
+	if lim.Context <= 0 && lim.MaxOut <= 0 {
+		if c.ModelLimits != nil {
+			delete(c.ModelLimits, model)
+		}
+		return
+	}
+	if c.ModelLimits == nil {
+		c.ModelLimits = map[string]ModelLimits{}
+	}
+	c.ModelLimits[model] = lim
 }
 
 // Keys 返回去重后的可用 key 列表（api_keys 优先，兼容单个 api_key）
@@ -197,9 +231,10 @@ func (m ChatMessage) TextContent() string {
 
 // ChatRequest OpenAI 兼容请求体（只解析路由需要的字段，其余原样透传）
 type ChatRequest struct {
-	Model    string        `json:"model"`
-	Messages []ChatMessage `json:"messages"`
-	Stream   bool          `json:"stream,omitempty"`
+	Model     string        `json:"model"`
+	Messages  []ChatMessage `json:"messages"`
+	Stream    bool          `json:"stream,omitempty"`
+	MaxTokens int           `json:"max_tokens,omitempty"` // 只为按候选上限钳制；其余字段原样透传
 }
 
 // GatewayModelID 对外唯一暴露的模型名；客户端选它，实际走哪家由网关按 route_mode 决定
@@ -210,6 +245,10 @@ type ModelInfo struct {
 	ID      string `json:"id"`
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
+	// 聚合场景下这两个数只能报「所有候选里最小的那个」：客户端照它截断，
+	// 换成窗口更小的候选时才不会 400。0 = 当前拿不到信息，不输出。
+	ContextLength int `json:"context_length,omitempty"`
+	MaxOutput     int `json:"max_output_tokens,omitempty"`
 }
 
 type ModelsResponse struct {

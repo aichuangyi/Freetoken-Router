@@ -749,17 +749,18 @@ async function fetchModelList(ch) {
       return;
     }
     if (msg) msg.textContent = '';
-    openModelPicker(ch, ids);
+    openModelPicker(ch, ids, out.limits || {});
   } catch (e) {
     // 上游的原话最有诊断价值（401 / 429 / 不支持 /v1/models），原样展示
     if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.failed') + (e.message || e))}</span>`;
   }
 }
 
-function openModelPicker(ch, ids) {
+function openModelPicker(ch, ids, limits) {
   mm = {
     channel: ch.name,
     all: ids,
+    limits: limits || {},
     checked: new Set((ch.models || []).filter((m) => ids.includes(m))),
   };
   $('mmSearch').value = '';
@@ -802,6 +803,17 @@ async function saveModelPicker() {
   const kept = (ch.models || []).filter((m) => !upstream.has(m) || mm.checked.has(m));
   const added = mm.all.filter((m) => mm.checked.has(m) && !kept.includes(m));
   ch.models = kept.concat(added);
+  // 上游自己报了窗口（context_length / max_completion_tokens）就顺手记下来：
+  // 路由按候选过滤，「128k 的额度用完换 64k」时大请求会自动跳过装不下的那家。
+  if (Object.keys(mm.limits || {}).length) {
+    const lim = ch.model_limits || {};
+    mm.all.forEach((m) => {
+      const v = mm.limits[m];
+      if (mm.checked.has(m) && v && (v.context || v.max_out)) lim[m] = v;
+      else if (!mm.checked.has(m)) delete lim[m];
+    });
+    ch.model_limits = lim;
+  }
   added.forEach((m) => {
     if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
   });

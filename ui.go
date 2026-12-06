@@ -348,12 +348,18 @@ func (s *Server) handleAPIModels(w http.ResponseWriter, r *http.Request) {
 		writeErrJSON(w, http.StatusBadRequest, "channel is required")
 		return
 	}
-	ids, err := s.router.FetchModels(r.Context(), name)
+	cat, err := s.router.FetchModelCatalog(r.Context(), name)
 	if err != nil {
 		writeErrJSON(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"channel": name, "models": ids, "count": len(ids)})
+	resp := map[string]any{"channel": name, "models": cat.IDs, "count": len(cat.IDs)}
+	// limits 是上游自己报的窗口（有的站没有）：界面勾选时顺手写进 channel.model_limits，
+	// 路由才能按候选预过滤，不用用户去手填「上下文 128k」。
+	if len(cat.Limits) > 0 {
+		resp["limits"] = cat.Limits
+	}
+	writeJSON(w, resp)
 }
 
 // ---------- /api/config 读写（写需鉴权） ----------

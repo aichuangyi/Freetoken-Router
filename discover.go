@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,6 +34,23 @@ const (
 
 // FetchModels 向上游要一次模型 id 列表。任何失败都以 error 返回，界面直接展示原文。
 func (r *Router) FetchModels(ctx context.Context, name string) ([]string, error) {
+	cat, err := r.FetchModelCatalog(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return cat.IDs, nil
+}
+
+// ModelCatalog 一次拉取的结果：模型名 + 上游自己报的窗口信息（没报的就没有对应项）
+type ModelCatalog struct {
+	IDs    []string
+	Limits map[string]ModelLimits
+}
+
+// FetchModelCatalog 拉清单，顺带带回来上下文窗口 / 最大输出。
+// OpenAI 的 /v1/models 没有这两栏，OpenRouter 这类聚合站有；拿到了路由才能按候选预过滤，
+// 也就回答了「128k 的用完了换到 64k 的怎么办」—— 大的请求直接跳过装不下的那家。
+func (r *Router) FetchModelCatalog(ctx context.Context, name string) (*ModelCatalog, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("缺少服务商名称")
@@ -102,7 +120,7 @@ func (r *Router) FetchModels(ctx context.Context, name string) ([]string, error)
 		return nil, errors.New("上游返回了空清单（这家可能不支持 /v1/models，请手动填模型名）")
 	}
 	sortModelIDs(ids) // 固定顺序，方便界面勾选
-	return ids, nil
+	return &ModelCatalog{IDs: ids, Limits: parseModelLimits(data)}, nil
 }
 
 // channelByName 精确匹配优先，其次忽略大小写；界面传的是配置里的原始名字
@@ -202,4 +220,70 @@ func addModelID(ids *[]string, seen map[string]bool, s string) {
 // sortModelIDs 让清单稳定（按字母序），否则同一家每次刷新顺序都不一样，勾选体验很差
 func sortModelIDs(ids []string) {
 	sort.Strings(ids)
+}
+
+// parseModelLimits 从 /models 响应里顺手捞窗口信息。
+// 各家字段名不统一（OpenRouter：context_length + top_provider.max_completion_tokens），
+// 捞不到就留空 —— 留空只是不做预过滤，不会误判成「装不下」。
+func parseModelLimits(data []byte) map[string]ModelLimits {
+	var root any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil
+	}
+	out := map[string]ModelLimits{}
+	collectModelLimits(root, out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// collectModelLimits 递归找带 id 的对象，同一个 id 取先出现的（顶层就是权威值）
+func collectModelLimits(v any, out map[string]ModelLimits) {
+	switch t := v.(type) {
+	case []any:
+		for _, e := range t {
+			collectModelLimits(e, out)
+		}
+	case map[string]any:
+		if id, ok := t["id"].(string); ok && id != "" {
+			if _, seen := out[id]; !seen {
+				lim := ModelLimits{
+					Context: firstInt(t, "context_length", "context_window", "max_context_length", "max_model_len"),
+					MaxOut:  firstInt(t, "max_completion_tokens", "max_output_tokens"),
+				}
+				// 嵌套一层的写法：{"top_provider":{"max_completion_tokens":...}}
+				for _, k := range []string{"top_provider", "limits", "capabilities"} {
+					if sub, ok := t[k].(map[string]any); ok {
+						if n := firstInt(sub, "max_completion_tokens", "max_output_tokens", "max_tokens"); n > lim.MaxOut {
+							lim.MaxOut = n
+						}
+					}
+				}
+				if lim.Context > 0 || lim.MaxOut > 0 {
+					out[id] = lim
+				}
+			}
+		}
+		for _, e := range t {
+			collectModelLimits(e, out)
+		}
+	}
+}
+
+// firstInt 按顺序取第一个正整数字段（JSON 数字解出来是 float64，也容忍字符串形式）
+func firstInt(m map[string]any, keys ...string) int {
+	for _, k := range keys {
+		switch n := m[k].(type) {
+		case float64:
+			if n > 0 {
+				return int(n)
+			}
+		case string:
+			if v, err := strconv.Atoi(strings.TrimSpace(n)); err == nil && v > 0 {
+				return v
+			}
+		}
+	}
+	return 0
 }

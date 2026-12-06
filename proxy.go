@@ -91,9 +91,23 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if isAlias {
 		cands = s.router.selectModel(chatReq.Model, &chatReq)
 	} else {
-		cands = s.router.directCandidates(chatReq.Model)
+		cands = s.router.directCandidates(chatReq.Model, &chatReq)
 	}
 	if len(cands) == 0 {
+		// 一个候选都没有，得说清是哪一种：
+		//   1. 这次请求比所有候选的窗口都大 —— 客户端该截短对话，回 400 并报出差距；
+		//   2. 没启用任何服务商 —— 该去模型页配置；
+		//   3. 都冷却/额度用尽 —— 等一会儿或者等额度重置。
+		// 三种处置完全不同，混成一句 503 只会让人乱猜。
+		if need := chatReq.NeedTokens(); need > 0 {
+			if maxCtx := s.router.MaxContext(); maxCtx > 0 && need > maxCtx {
+				s.router.countClient(false)
+				writeErrJSON(w, http.StatusBadRequest, fmt.Sprintf(
+					"request too large: about %d tokens (conversation + max_tokens), but the largest available model takes %d. Shorten the conversation, lower max_tokens, or add a provider with a bigger context window",
+					need, maxCtx))
+				return
+			}
+		}
 		if isAlias {
 			// 区分「一个服务商都没启用」和「都进入冷却/配额用尽」，否则首启动的提示会误导
 			enabled := 0
@@ -143,7 +157,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			attempts++
 			cand.KeyID = keyID
 
-			payload := withModel(body, cand.Model)
+			payload := shapePayload(body, cand)
 
 			ctx := r.Context()
 			var cancel context.CancelFunc
@@ -196,6 +210,15 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			if status != http.StatusOK {
 				body := drainClose(resp.Body)
 				cancel()
+				// 「太长装不下」不是模型故障：不记失败（否则健康模型会被打进冷却），
+				// 只把这次请求的大小记成该模型的窗口上限 —— 下次同类请求在路由阶段就被过滤掉。
+				if isContextOverflow(status, body) {
+					need := chatReq.NeedTokens()
+					lastErr = fmt.Sprintf("upstream %d: context too long for %s", status, cand.Key)
+					log.Printf("[route] %s 装不下本次请求（约 %d tokens），记为该模型上限后换候选: %s", cand.Key, need, body)
+					s.router.LearnContextLimit(cand.Channel.Name, cand.Model, need)
+					break
+				}
 				// 参数不兼容型 4xx（unsupported parameter / extra fields / tools 不支持…）
 				// 多半是选错了渠道：换下一个候选往往就能成功；纯请求非法才原样回传
 				if isParamMismatch(status, body) {
@@ -579,7 +602,11 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	s.router.maybeReload()
 	// 对外只暴露一个入口模型：客户端选它，真正走哪家/哪个模型由网关按 route_mode 决定。
 	// 上游模型名（含 auto-* 别名）不列出来，避免客户端绕过聚合直接绑死某一家。
-	data := []ModelInfo{{ID: GatewayModelID, Object: "model", OwnedBy: "freetoken-router"}}
+	info := ModelInfo{ID: GatewayModelID, Object: "model", OwnedBy: "freetoken-router"}
+	// 窗口只报候选里最小的那个（见 ContextRange）：客户端照着它截断，
+	// 下一条请求落到 64k 的候选上也不会炸。拿不到信息就不输出这两栏，别编数字。
+	info.ContextLength, info.MaxOutput = s.router.ContextRange()
+	data := []ModelInfo{info}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(ModelsResponse{Object: "list", Data: data})
 }
@@ -598,6 +625,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "渠道: %d 个，启用 %d 个\n", len(cfg.Channels), enabledChannels(cfg))
 	fmt.Fprintf(w, "热重载: 编辑 config.json 后 1 秒内生效（端口需重启）\n")
 	fmt.Fprintf(w, "\n对外模型: %s（客户端只填这一个，内部按 route_mode 选择实际上游）\n", GatewayModelID)
+	if minCtx, _ := s.router.ContextRange(); minCtx > 0 {
+		fmt.Fprintf(w, "上下文窗口: 候选里最小 %d tokens（客户端按它截断；更大的对话会被跳到装得下的候选）\n", minCtx)
+	}
 	fmt.Fprintln(w, "路由模式:")
 	fmt.Fprintln(w, "  auto-smart   能力优先（同档位摊平流量）")
 	fmt.Fprintln(w, "  auto-balance 均衡（规则分类复杂度）")

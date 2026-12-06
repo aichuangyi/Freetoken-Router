@@ -23,6 +23,7 @@ type Candidate struct {
 	TPS        float64
 	ErrRate    float64
 	Load       int64 // 累计请求数，同档位内用来摊平流量
+	Limits     ModelLimits
 }
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
@@ -124,6 +125,7 @@ func (r *Router) ReloadNow() error {
 
 // selectModel 按路由模式返回排好序的候选列表
 func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
+	need := req.NeedTokens()
 	now := time.Now().UnixMilli()
 	r.mu.RLock()
 	cfg := r.cfg
@@ -142,7 +144,12 @@ func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
 			if st != nil && st.CooldownUntil > now {
 				continue
 			}
-			all = append(all, r.buildCandidate(ch, m, st, cfg))
+			cand := r.buildCandidate(ch, m, st, cfg)
+			// 这次请求装不下就直接跳过：丢给上游只会换回一个 400
+			if !cand.Fits(need) {
+				continue
+			}
+			all = append(all, cand)
 		}
 	}
 	r.mu.RUnlock()
@@ -178,7 +185,8 @@ func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
 }
 
 // directCandidates 指定具体模型名时，跨渠道找所有提供该模型的渠道
-func (r *Router) directCandidates(model string) []Candidate {
+func (r *Router) directCandidates(model string, req *ChatRequest) []Candidate {
+	need := req.NeedTokens()
 	now := time.Now().UnixMilli()
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -203,7 +211,11 @@ func (r *Router) directCandidates(model string) []Candidate {
 		if st != nil && st.CooldownUntil > now {
 			continue
 		}
-		out = append(out, r.buildCandidate(ch, model, st, cfg))
+		cand := r.buildCandidate(ch, model, st, cfg)
+		if !cand.Fits(need) {
+			continue
+		}
+		out = append(out, cand)
 	}
 	sortSmart(out)
 	return out
@@ -250,6 +262,56 @@ func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *
 		TPS:        tps,
 		ErrRate:    errRate,
 		Load:       load,
+		Limits:     ch.LimitsOf(model),
+	}
+}
+
+// MaxContext 当前可用候选里已知的最大窗口。用于「谁都装不下」时把差距说清楚：
+// 用户看到「要 210000、最大只有 128000」才知道该截短对话，而不是猜哪里坏了。
+func (r *Router) MaxContext() int {
+	now := time.Now().UnixMilli()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	max := 0
+	for ci := range r.cfg.Channels {
+		ch := &r.cfg.Channels[ci]
+		if !ch.Enabled {
+			continue
+		}
+		for _, m := range ch.Models {
+			if !r.anyKeyAvailable(ch, m, now) {
+				continue
+			}
+			if lim := ch.LimitsOf(m).Context; lim > max {
+				max = lim
+			}
+		}
+	}
+	return max
+}
+
+// LearnContextLimit 上游说「太长」时，把这次请求的大小记成该模型的窗口上限。
+//   - 只改内存、不落盘：一次估算失误最多影响到重启；写进 config 反而会把错误永久固化。
+//   - 只往下压：并发请求里大的那个先撞了，不代表小的也装不下，不能反过来放宽。
+func (r *Router) LearnContextLimit(chName, model string, need int) {
+	if need <= 1 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for ci := range r.cfg.Channels {
+		ch := &r.cfg.Channels[ci]
+		if ch.Name != chName {
+			continue
+		}
+		lim := ch.LimitsOf(model)
+		// 已知上限已经不大于这次的大小：再记一次只会把上限往大改，没有意义
+		if lim.Context > 0 && lim.Context <= need-1 {
+			return
+		}
+		lim.Context = need - 1
+		ch.SetLimits(model, lim)
+		return
 	}
 }
 
@@ -476,4 +538,33 @@ func tierToTPS(tier string) float64 {
 	default:
 		return 50
 	}
+}
+
+// ContextRange 所有可用候选里「最小的上下文窗口」和「最小的单次输出」。
+// 对外报窗口必须报最小值：客户端照着它截断，换到小窗口候选时才不会 400。
+// 报最大值是骗人的 —— 128k 的额度用完了，下一条请求落到 64k 的候选上，大对话就废了。
+// 0 表示当前没有任何已知窗口（拿不到信息就不输出，不要编）。
+func (r *Router) ContextRange() (minCtx, minMaxOut int) {
+	now := time.Now().UnixMilli()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for ci := range r.cfg.Channels {
+		ch := &r.cfg.Channels[ci]
+		if !ch.Enabled {
+			continue
+		}
+		for _, m := range ch.Models {
+			if !r.anyKeyAvailable(ch, m, now) {
+				continue
+			}
+			lim := ch.LimitsOf(m)
+			if lim.Context > 0 && (minCtx == 0 || lim.Context < minCtx) {
+				minCtx = lim.Context
+			}
+			if lim.MaxOut > 0 && (minMaxOut == 0 || lim.MaxOut < minMaxOut) {
+				minMaxOut = lim.MaxOut
+			}
+		}
+	}
+	return minCtx, minMaxOut
 }
