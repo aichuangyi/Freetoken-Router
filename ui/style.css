@@ -358,7 +358,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 
 /* ---- 模型页：左边服务商列表，右边详情 ---- */
 .split { display: grid; grid-template-columns: 264px 1fr; gap: 16px; align-items: start; }
-@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+/* 窄窗口也不再堆叠：列表收窄成 rail、右侧详情始终并排可见（具体规则见文件末尾的窄屏适配） */
 .pane-list {
   display: flex; flex-direction: column; gap: 8px;
   max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 2px;
@@ -485,4 +485,60 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 /* 基础配置：标签一律在输入框左边，不再一会儿在上、一会儿在左 */
 .pv-form { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
 .pv-form label { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; margin: 0; }
-.pv-form label input { margin: 0; }
+.pv-form label input, .pv-form label select { margin: 0; min-width: 0; }
+
+/* 详情页的模型表格：允许折行、按钮允许换行，窗口偏窄时表格收缩而不是撑出横向滚动条 */
+.pane-detail th, .pane-detail td { overflow-wrap: anywhere; }
+.pane-detail td button { white-space: normal; line-height: 1.25; }
+
+/* ---- 窄窗口适配（用户要求：宁可挤，也不能让右侧详情藏到列表下面、也不加横向滚动条） ---- */
+/* 1) ≤900px：两列继续并排，左侧列表收成 rail，内边距/字号一起压小 */
+@media (max-width: 900px) {
+  /* 侧边栏也让出宽度（导航文字与 Endpoint 都还在，不隐藏任何信息） */
+  .sidebar { width: 168px; flex: 0 0 168px; padding: 12px 10px; }
+  .content { padding: 16px; }
+  .split { grid-template-columns: minmax(104px, 140px) minmax(0, 1fr); gap: 10px; }
+  .split > * { min-width: 0; }
+  .page-head { flex-wrap: wrap; gap: 8px; }
+  .pane-list, .pane-detail { max-height: calc(100vh - 150px); }
+  .pane-detail { padding: 12px; }
+  .pv-row { padding: 8px 9px; gap: 7px; }
+  .pv-row-top { font-size: 12.5px; }
+  .pv-row-meta { font-size: 11.5px; }
+  .detail-head { gap: 6px; }
+  /* 名称框可伸缩：剩下的宽度全给输入框，右侧开关与删除留在同一行 */
+  .pv-name-in { width: auto; flex: 1 1 96px; min-width: 0; }
+  .pv-form { gap: 8px; }
+  /* 标签换到输入框上方，省掉 92px 固定列 */
+  .pv-form label { grid-template-columns: 1fr; gap: 4px; align-items: start; }
+  th, td { padding: 6px 6px; }
+  td.mono { font-size: 11px; }
+  /* anywhere 参与最小宽度计算，表格才会真正收缩而不是把容器撑出横向滚动条 */
+  th, td, .pv-row-meta, .pv-url-in, .pv-name-in { overflow-wrap: anywhere; }
+}
+
+/* 2) ≤620px：侧边栏也让出宽度（标签仍可见，不隐藏 Endpoint），内边距再压一档 */
+@media (max-width: 620px) {
+  .sidebar { width: 132px; flex: 0 0 132px; padding: 12px 8px; }
+  .kv { flex-direction: column; gap: 2px; margin-bottom: 6px; }
+  .side-foot { padding: 10px; }
+  .content { padding: 10px; }
+  .split { grid-template-columns: minmax(88px, 108px) minmax(0, 1fr); gap: 8px; }
+  .pane-detail { padding: 10px; }
+  .pane-list { gap: 6px; }
+  .dot { display: none; }
+  th, td { padding: 4px 3px; font-size: 11px; }
+  /* 表格最后一列的「移除模型」按钮允许换行：不换行时它单独占掉 50+px，表格就撑破了 */
+  .pane-detail td button { white-space: normal; line-height: 1.25; padding: 3px 5px; font-size: 10.5px; }
+  .grid-2 { grid-template-columns: 1fr; }
+}
+
+/* 3) ≤520px：列表横向排成可换行的胶囊条，详情占满整行——右侧配置永远在首屏，仍不出横向滚动条 */
+@media (max-width: 520px) {
+  .split { display: flex; flex-direction: column; gap: 8px; }
+  /* 胶囊条限高、多了就竖向滚：五家服务商也顶不掉右侧详情 */
+  .pane-list { flex-direction: row; flex-wrap: wrap; gap: 6px; max-height: 148px; overflow-y: auto; padding-right: 0; }
+  .pv-row { width: auto; padding: 5px 9px; }
+  .pv-row-meta { font-size: 10.5px; white-space: nowrap; }
+  .pane-detail { max-height: calc(100vh - 300px); }
+}
