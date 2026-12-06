@@ -141,7 +141,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 	lastErr := ""
 
 	for _, cand := range cands {
-		// 内层重试同一渠道的其它 key：key 池的价值就在这里
+		// 每个服务商只有一把 key：这层循环只为处理 ${ENV} 占位符没配好的情况（视为失效后自然退出）
 		for attempts < maxAttempts {
 			now := time.Now().UnixMilli()
 			key, keyID, ok := s.router.pickKey(cand.Channel, cand.Model, now)

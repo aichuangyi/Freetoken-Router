@@ -141,7 +141,12 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 
 	channels := make([]channelView, 0, len(cfg.Channels))
 	for _, ch := range cfg.Channels {
-		cv := channelView{Name: ch.Name, BaseURL: ch.BaseURL, Models: ch.Models, Enabled: ch.Enabled, Builtin: ch.Builtin, KeyCount: len(ch.Keys()), Keys: []keyView{}}
+		// 每个服务商只有一把 key：有就是 1，没有就是 0
+		keyCount := 0
+		if ch.Key() != "" {
+			keyCount = 1
+		}
+		cv := channelView{Name: ch.Name, BaseURL: ch.BaseURL, Models: ch.Models, Enabled: ch.Enabled, Builtin: ch.Builtin, KeyCount: keyCount, Keys: []keyView{}}
 		if a := chAggs[ch.Name]; a != nil {
 			cv.Reqs = a.reqs
 			cv.Errs = a.errs

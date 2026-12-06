@@ -47,7 +47,7 @@ const I18N = {
     'stat.okFail': '成功 {ok} · 失败 {fail}',
   'stat.channels': '服务商', 'stat.channelsHint': '启用 / 总数',
     'models.sub': '模型画像与实测数据；能力分和速度档可在设置里修改。',
-    'models.keys': 'Key 池',
+    'models.keys': 'Key',
     'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': '请求', 'table.status': '状态',
     'table.key': 'Key（哈希）', 'table.dayReqs': '当日请求', 'table.dayTokens': '当日 token',
@@ -85,7 +85,7 @@ const I18N = {
     'settings.addProfile': '+ 添加模型', 'settings.newProfile': '新模型',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
     'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
-    'settings.apiKeys': 'API Keys（逗号分隔）', 'settings.models': '模型（逗号分隔）',
+    'settings.apiKeys': 'API Keys', 'settings.models': '模型（逗号分隔）',
     'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）', 'settings.tpd': 'TPD（0=不限）',
     'settings.enable': '启用', 'settings.profileName': '模型', 'settings.profileCap': '能力分',
     'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新服务商',
@@ -104,7 +104,7 @@ const I18N = {
   'providers.delete': '删除',
   'providers.basic': '基础配置',
   'providers.models': '模型',
-  'providers.keys': 'Key 池',
+  'providers.keys': '这个 Key 的用量',
   'providers.modelQuota': '按模型配额',
   'providers.modelQuotaTip': '留空 = 沿用渠道级',
   'providers.save': '保存并热重载',
@@ -168,7 +168,7 @@ const I18N = {
     'stat.okFail': '{ok} ok · {fail} failed',
   'stat.channels': 'Providers', 'stat.channelsHint': 'Enabled / total',
     'models.sub': 'Model profiles and measurements; edit capability and speed tier in Settings.',
-    'models.keys': 'Key pools',
+    'models.keys': 'Key',
     'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
     'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': 'Requests', 'table.status': 'Status',
     'table.key': 'Key (hash)', 'table.dayReqs': 'Requests today', 'table.dayTokens': 'Tokens today',
@@ -180,7 +180,7 @@ const I18N = {
   'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
   'badge.errs': '{n} failed',
     'badge.keyDisabled': '{n} keys disabled', 'badge.keyCooling': '{n} keys cooling',
-    'channel.models': '{n} models · {k} keys', 'channel.dayReqs': '{n} requests today',
+    'channel.models': '{n} models · {k} key', 'channel.dayReqs': '{n} requests today',
     'channel.modelsOnly': '{n} models',
     'channel.empty': 'No providers yet — add one in Models',
     'channel.noEnabled': 'No enabled providers (enable one in Models)',
@@ -207,7 +207,7 @@ const I18N = {
     'settings.addProfile': '+ Add model', 'settings.newProfile': 'new model',
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
-    'settings.apiKeys': 'API Keys (comma separated)', 'settings.models': 'Models (comma separated)',
+    'settings.apiKeys': 'API Keys', 'settings.models': 'Models (comma separated)',
     'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)', 'settings.tpd': 'TPD (0 = unlimited)',
     'settings.enable': 'Enabled', 'settings.profileName': 'Model', 'settings.profileCap': 'Capability',
     'settings.profileTier': 'Speed tier', 'settings.noProfiles': 'No profiles yet', 'settings.newChannel': 'New channel',
@@ -226,7 +226,7 @@ const I18N = {
   'providers.delete': 'Delete',
   'providers.basic': 'Basics',
   'providers.models': 'Models',
-  'providers.keys': 'Key pool',
+  'providers.keys': 'Key usage',
   'providers.modelQuota': 'Per-model quota',
   'providers.modelQuotaTip': 'blank = use the provider-level value',
   'providers.save': 'Save and hot-reload',
@@ -628,20 +628,18 @@ function renderProviderDetail() {
 
   box.innerHTML = `
     <div class="detail-head">
-      <div class="pv-id">
-        <input class="pv-name-in" data-k="name" value="${esc(ch.name)}" spellcheck="false">
-        ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}
-        <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
-      </div>
-      <div class="row">
+      <input class="pv-name-in" data-k="name" value="${esc(ch.name)}" spellcheck="false">
+      ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}
+      <div class="row pv-head-actions">
         <button class="small pv-en-tog ${ch.enabled ? 'on' : 'off'}">${ch.enabled ? t('providers.enabled') : t('providers.enable')}</button>
         ${del}
       </div>
     </div>
+    <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
 
     <h4>${t('providers.basic')}</h4>
     <div class="pv-form">
-      <label>${t('settings.apiKeys')}<input data-k="api_keys" value="${esc((ch.apiKeys || []).join(', '))}"></label>
+      <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
     </div>
 
     <h4>${t('providers.models')} <button class="small pv-fetch">${t('discover.fetch')}</button></h4>
@@ -667,7 +665,7 @@ function renderProviderDetail() {
   box.querySelectorAll('input[data-k]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.k;
-      if (k === 'api_keys') ch.apiKeys = splitList(inp.value);
+      if (k === 'api_key') ch.apiKey = (splitList(inp.value)[0] || '');
       else if (['rpm', 'rpd', 'tpm', 'tpd'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
       else ch[k] = inp.value.trim();
     });
@@ -738,7 +736,7 @@ async function fetchModelList(ch) {
     if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.noBase'))}</span>`;
     return;
   }
-  if (!(ch.apiKeys || []).length) {
+  if (!ch.apiKey) {
     if (msg) msg.innerHTML = `<span class="badge err">${esc(t('discover.nokey'))}</span>`;
     return;
   }
@@ -878,7 +876,7 @@ async function addProvider() {
     return;
   }
   state.channels.push({
-    name, base_url: base, apiKeys: key ? [key] : [], models: [],
+    name, base_url: base, apiKey: key || '', models: [],
     enabled: $('pvEnabled').checked, builtin: false, rpm: 0, rpd: 0, tpm: 0,
   });
   state.selected = name;
@@ -1024,7 +1022,7 @@ async function loadConfig() {
   updateRouteModeDesc();
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
-    apiKeys: (c.api_keys && c.api_keys.length ? c.api_keys : (c.api_key ? [c.api_key] : [])).slice(),
+    apiKey: (c.api_key || (c.api_keys && c.api_keys[0]) || '').trim(),
     models: (c.models || []).slice(),
     enabled: !!c.enabled,
     rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
@@ -1099,7 +1097,7 @@ function configPayload() {
     channels: state.channels.map((c) => ({
       name: c.name.trim(),
       base_url: c.base_url.trim(),
-      api_keys: c.apiKeys,
+      api_key: c.apiKey || '',
       models: c.models,
       enabled: !!c.enabled,
       builtin: !!c.builtin,

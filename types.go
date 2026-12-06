@@ -36,10 +36,13 @@ func (c *Config) Address() string {
 
 // Channel 一个上游 OpenAI 兼容渠道
 type Channel struct {
-	Name    string   `json:"name"`
-	BaseURL string   `json:"base_url"`
-	APIKey  string   `json:"api_key,omitempty"`  // 单 key（兼容旧配置）
-	APIKeys []string `json:"api_keys,omitempty"` // key 池，免费额度按 key 计
+	Name    string `json:"name"`
+	BaseURL string `json:"base_url"`
+	// 每个服务商只填一把 key：同一账号的多把 key 共享同一份额度，多填不会多出额度，
+	// 只会让配置、调度和界面都变复杂，所以本程序只支持一把。
+	APIKey string `json:"api_key,omitempty"`
+	// 兼容早期版本的 key 池：加载时只取第一把搬进 api_key，其余丢弃，保存后不再写回
+	APIKeys []string `json:"api_keys,omitempty"`
 	Models  []string `json:"models"`
 	Enabled bool     `json:"enabled"`
 	Builtin bool     `json:"builtin,omitempty"` // 内置厂商：界面可停用、可改 key，但不允许删除
@@ -119,23 +122,18 @@ func (c *Channel) SetLimits(model string, lim ModelLimits) {
 	c.ModelLimits[model] = lim
 }
 
-// Keys 返回去重后的可用 key 列表（api_keys 优先，兼容单个 api_key）
-func (c *Channel) Keys() []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(k string) {
-		k = strings.TrimSpace(k)
-		if k == "" || seen[k] {
-			return
-		}
-		seen[k] = true
-		out = append(out, k)
+// Key 返回这个服务商唯一的一把 key。
+// 早期版本支持 key 池（api_keys）：加载配置时已经收敛成第一把，这里再兜一次旧配置的兼容。
+func (c *Channel) Key() string {
+	if k := strings.TrimSpace(c.APIKey); k != "" {
+		return k
 	}
 	for _, k := range c.APIKeys {
-		add(k)
+		if k = strings.TrimSpace(k); k != "" {
+			return k
+		}
 	}
-	add(c.APIKey)
-	return out
+	return ""
 }
 
 // ModelProfile 模型能力画像（静态配置部分）

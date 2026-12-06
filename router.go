@@ -36,7 +36,6 @@ type Router struct {
 	cfgMtime  time.Time
 	lastChk   int64 // atomic，热重载检查节流
 	dirty     atomic.Bool
-	keySeq    atomic.Uint64
 	stop      chan struct{}
 	closeOne  sync.Once
 	probeMu   sync.Mutex // 探针串行化：启动自检与手动「立即体检」不并发
@@ -315,32 +314,27 @@ func (r *Router) LearnContextLimit(chName, model string, need int) {
 	}
 }
 
-// anyKeyAvailable 该渠道是否至少有一把 key 还有配额
+// anyKeyAvailable 这个服务商的 key 还有配额吗（每个服务商只有一把 key）
 func (r *Router) anyKeyAvailable(ch *Channel, model string, now int64) bool {
-	for _, k := range ch.Keys() {
-		if r.quota.Available(ch, model, keyIDFor(ch.Name, k), now) {
-			return true
-		}
+	k := ch.Key()
+	if k == "" {
+		return false
 	}
-	return false
+	return r.quota.Available(ch, model, keyIDFor(ch.Name, k), now)
 }
 
-// pickKey 选一把当前可用的 key 并占用配额。
-// 起点按原子计数器轮转：否则永远第一把 key 被打满 → 429 → 冷却 → 又回到它，429 呈锯齿
+// pickKey 用这个服务商唯一的一把 key 占一次配额。
+// 只支持单 key：同一账号的多把 key 共享同一份额度，轮换没有任何收益，只会让计数和冷却变复杂。
 func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID string, ok bool) {
-	keys := ch.Keys()
-	if len(keys) == 0 {
+	k := ch.Key()
+	if k == "" {
 		return "", "", false
 	}
-	start := int(r.keySeq.Add(1) % uint64(len(keys)))
-	for i := 0; i < len(keys); i++ {
-		k := keys[(start+i)%len(keys)]
-		id := keyIDFor(ch.Name, k)
-		if r.quota.Reserve(ch, model, id, now) {
-			return k, id, true
-		}
+	id := keyIDFor(ch.Name, k)
+	if !r.quota.Reserve(ch, model, id, now) {
+		return "", "", false
 	}
-	return "", "", false
+	return k, id, true
 }
 
 // sortSmart 能力优先，但按 4 分一档：同档内挑请求少的，避免头部渠道被瞬间打满

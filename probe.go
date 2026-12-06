@@ -138,7 +138,7 @@ func (r *Router) ProbeAll(ctx context.Context, trigger, only string) (*ProbeRepo
 			continue
 		}
 		// 停用的、没有模型、没有 key 的服务商一律不探（探了一定是 401，纯浪费）
-		if !ch.Enabled || len(ch.Models) == 0 || len(ch.Keys()) == 0 {
+		if !ch.Enabled || len(ch.Models) == 0 || ch.Key() == "" {
 			continue
 		}
 		for _, m := range ch.Models {
@@ -214,21 +214,15 @@ func (r *Router) prevItemsExcept(only string) []ProbeItem {
 func (r *Router) probeOne(ctx context.Context, ch *Channel, model string, pc ProbeConfig) ProbeItem {
 	it := ProbeItem{Channel: ch.Name, Model: model, At: time.Now().UnixMilli()}
 
-	// 挑一把当前「本地认为可用」的 key。keyID 一律用未展开的原始串计算，
-	// 与 proxy.go 保持一致，否则配额会记到另一条 key 上。
-	var apiKey, keyID string
+	// 每个服务商只有一把 key。keyID 一律用未展开的原始串计算，与 proxy.go 保持一致，
+	// 否则配额会记到另一条 key 上。
+	k := ch.Key()
 	now := time.Now().UnixMilli()
-	for _, k := range ch.Keys() {
-		eff := expandEnv(k)
-		if eff == "" {
-			continue // ${ENV} 没配：跳过这把
+	var apiKey, keyID string
+	if eff := expandEnv(k); eff != "" {
+		if id := keyIDFor(ch.Name, k); r.quota.Available(ch, model, id, now) {
+			apiKey, keyID = eff, id
 		}
-		id := keyIDFor(ch.Name, k)
-		if !r.quota.Available(ch, model, id, now) {
-			continue
-		}
-		apiKey, keyID = eff, id
-		break
 	}
 	if keyID == "" {
 		it.Kind = "skipped"

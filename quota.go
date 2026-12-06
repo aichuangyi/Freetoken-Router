@@ -24,7 +24,7 @@ func keyIDFor(channel, key string) string {
 // modelKeyID 模型维度的计数 ID：同一把 key、不同模型分开算（只在配了 model_quotas 时才用）
 func modelKeyID(keyID, model string) string { return keyID + "@" + model }
 
-// Quota 管理 key 池的分钟/每日窗口与健康状态
+// Quota 管理每个服务商那一把 key 的分钟/每日窗口与健康状态
 //
 // 两套计数：
 //   - key 级（minuteHit / minuteTok / keys）：所有模型共享，落盘 stats.json，健康状态也在这层

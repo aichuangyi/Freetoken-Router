@@ -43,14 +43,19 @@ func loadConfigFile(path string) (*Config, error) {
 	}
 	for i := range cfg.Channels {
 		ch := &cfg.Channels[i]
+		// 每个服务商只用一把 key：把旧配置里的 api_keys 收敛成第一把，其余丢弃
+		//（同一账号的多把 key 共享同一份额度，多填不会多出额度，只会让调度变复杂）。
+		if k := ch.Key(); k != "" {
+			ch.APIKey = k
+		}
+		ch.APIKeys = nil
 		// key 原样保留：${ENV_VAR} 只在发请求时展开，否则界面保存一次就把明文写回 config.json
-		ch.APIKeys = dropPlaceholderKeys(ch.APIKeys)
 		if isPlaceholderKey(ch.APIKey) {
 			ch.APIKey = ""
 		}
 		// 模板自带的厂商：界面可停用、可改 key，但不允许删除
 		ch.Builtin = isBuiltinProvider(ch.Name)
-		if ch.BaseURL == "" || len(ch.Keys()) == 0 || len(ch.Models) == 0 {
+		if ch.BaseURL == "" || ch.Key() == "" || len(ch.Models) == 0 {
 			ch.Enabled = false
 		}
 	}
@@ -165,18 +170,4 @@ func isPlaceholderKey(k string) bool {
 		return true
 	}
 	return false
-}
-
-// dropPlaceholderKeys 过滤掉占位 key；不可变返回，避免改动调用方的切片
-func dropPlaceholderKeys(in []string) []string {
-	if len(in) == 0 {
-		return in
-	}
-	out := make([]string, 0, len(in))
-	for _, k := range in {
-		if !isPlaceholderKey(k) {
-			out = append(out, k)
-		}
-	}
-	return out
 }

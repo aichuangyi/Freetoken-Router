@@ -71,35 +71,30 @@ func TestFailoverOn429(t *testing.T) {
 	}
 }
 
-// P2：同渠道有第二把 key 时，401 应换 key 而不是直接放弃该渠道
-func TestKeyPoolRetryOn401(t *testing.T) {
+// 单 key：401 说明这把 key 不行，同渠道没有第二把可换，直接换候选/报错
+func TestSingleKeyDoesNotRetryItself(t *testing.T) {
 	var calls int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := atomic.AddInt32(&calls, 1)
+		atomic.AddInt32(&calls, 1)
 		w.Header().Set("Content-Type", "application/json")
-		if n == 1 {
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"choices":[],"usage":{"completion_tokens":1}}`))
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
 	}))
 	defer up.Close()
 
 	cfg := &Config{
 		Channels: []Channel{{
-			Name: "a", BaseURL: up.URL, APIKeys: []string{"k1", "k2"},
+			Name: "a", BaseURL: up.URL, APIKey: "k1",
 			Models: []string{"m1"}, Enabled: true,
 		}},
 		Profiles: map[string]ModelProfile{"m1": {Capability: 80}},
 	}
 	ts, _ := newTestServer(t, cfg)
-	code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`)
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", code, body)
+	if code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code == http.StatusOK {
+		t.Fatalf("401 不该被当成成功，body = %s", body)
 	}
-	if got := atomic.LoadInt32(&calls); got != 2 {
-		t.Fatalf("upstream calls = %d, want 2 (key pool retry)", got)
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1（单 key 没有第二次机会）", got)
 	}
 }
 

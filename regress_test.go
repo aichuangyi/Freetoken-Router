@@ -65,15 +65,15 @@ func TestConfigRoundTripKeepsRawKeys(t *testing.T) {
 	assertKeys := func(c *Config) {
 		t.Helper()
 		for _, ch := range c.Channels {
-			keys := ch.Keys()
+			got := ch.Key()
 			switch ch.Name {
 			case "env":
-				if len(keys) != 1 || keys[0] != "${MY_KEY}" {
-					t.Fatalf("占位符被展开或丢失：%v", keys)
+				if got != "${MY_KEY}" {
+					t.Fatalf("占位符被展开或丢失：%q", got)
 				}
 			case "old":
-				if len(keys) != 1 || keys[0] != "sk-old-single" {
-					t.Fatalf("旧格式 api_key 丢失：%v", keys)
+				if got != "sk-old-single" {
+					t.Fatalf("旧格式 api_key 丢失：%q", got)
 				}
 			}
 		}
@@ -96,6 +96,31 @@ func TestConfigRoundTripKeepsRawKeys(t *testing.T) {
 		t.Fatalf("二次加载失败：%v", err)
 	}
 	assertKeys(again)
+	// 单 key 化：保存后不应再写出 api_keys 数组
+	if strings.Contains(string(data), "api_keys") {
+		t.Fatalf("旧 api_keys 字段被写回：%s", data)
+	}
+}
+
+// 一个服务商只支持一把 key：旧配置里的 api_keys 只保留第一把，其余丢弃
+func TestLegacyMultiKeyCollapsesToFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{"channels":[{"name":"m","base_url":"http://example.com",` +
+		`"api_keys":["k1","k2","k3"],"models":["m1"],"enabled":true}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigFile(path)
+	if err != nil {
+		t.Fatalf("加载失败：%v", err)
+	}
+	ch := cfg.Channels[0]
+	if got := ch.Key(); got != "k1" {
+		t.Fatalf("Key() = %q, want k1（只保留第一把）", got)
+	}
+	if len(ch.APIKeys) != 0 {
+		t.Fatalf("api_keys 没被清空：%v", ch.APIKeys)
+	}
 }
 
 // P0-4 附带 bug：上游对 stream 请求回 200 + text/event-stream，但正文是普通 JSON 错误。

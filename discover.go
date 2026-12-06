@@ -63,13 +63,13 @@ func (r *Router) FetchModelCatalog(ctx context.Context, name string) (*ModelCata
 	if base == "" {
 		return nil, errors.New("这个服务商还没填 Base URL")
 	}
-	if len(ch.Keys()) == 0 {
+	if ch.Key() == "" {
 		return nil, errors.New("这个服务商还没有保存 API Key（填完点保存；在界面点「拉取模型清单」会自动保存）")
 	}
 
 	apiKey, keyID := r.pickDiscoverKey(ch)
 	if keyID == "" {
-		return nil, errors.New("没有可用 key：都在冷却、已停用，或 ${ENV} 占位符没设置")
+		return nil, errors.New("这个服务商的 API Key 是 ${ENV} 占位符，但对应的环境变量没设置")
 	}
 
 	url := strings.TrimRight(base, "/") + "/models"
@@ -143,27 +143,15 @@ func (r *Router) channelByName(name string) *Channel {
 	return nil
 }
 
-// pickDiscoverKey 优先挑本地状态健康的 key；全都不健康时退回第一把能展开的，
-// 让上游自己回答（比直接报「没有可用 key」更有诊断价值）。
+// pickDiscoverKey 拿这个服务商唯一的一把 key 去问上游。
+// 本地已判定它冷却/停用时也不拦：让上游自己回答，比直接报「没有可用 key」更有诊断价值。
 // keyID 一律用未展开的原始串计算，与 proxy.go / probe.go 保持一致。
 func (r *Router) pickDiscoverKey(ch *Channel) (apiKey, keyID string) {
-	now := time.Now().UnixMilli()
-	var fallbackKey, fallbackID string
-	for _, k := range ch.Keys() {
-		eff := expandEnv(k)
-		if eff == "" {
-			continue // ${ENV} 没配
-		}
-		id := keyIDFor(ch.Name, k)
-		if fallbackID == "" {
-			fallbackKey, fallbackID = eff, id
-		}
-		// 拉清单不针对某个模型：只按渠道级额度（含 tpd）判断 key 能不能用
-		if r.quota.Available(ch, "", id, now) {
-			return eff, id
-		}
+	k := ch.Key()
+	if k == "" {
+		return "", ""
 	}
-	return fallbackKey, fallbackID
+	return expandEnv(k), keyIDFor(ch.Name, k)
 }
 
 // parseModelIDs 兼容几种常见返回形态：

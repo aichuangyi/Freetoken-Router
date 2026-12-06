@@ -387,9 +387,8 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   text-transform: uppercase; color: var(--muted);
 }
 .pane-detail h4:first-of-type { margin-top: 14px; }
-.detail-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.detail-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .detail-head h3 { margin: 0 0 4px; }
-.detail-head .row { align-items: center; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .pv-foot { margin-top: 18px; align-items: center; }
 
@@ -489,11 +488,11 @@ td.small { font-size: 11px; }
 .mm-row .mono { font-size: 12px; word-break: break-all; }
 #mmSearch { flex: 1; }
 .pv-fetch { margin-left: 8px; }
-/* 详情页标题行：名称 + Base URL 挤在同一行，省一行高度 */
-.pv-id { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+/* 标题行只放「名称 + 徽标」，右侧启用开关与删除：同一行垂直居中，开关不会再掉到两行之间 */
+.pv-head-actions { margin: 0 0 0 auto; }
 .pv-name-in { width: 150px; font-size: 14px; font-weight: 600; color: var(--title); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
 .pv-name-in:hover, .pv-name-in:focus { border-color: var(--line); background: var(--input); }
-.pv-url-in { flex: 1 1 260px; min-width: 220px; font-size: 11.5px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
+.pv-url-in { width: 100%; margin-top: 6px; font-size: 11.5px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
 .pv-url-in:hover, .pv-url-in:focus { border-color: var(--line); color: var(--text); background: var(--input); }
 /* 启用开关做成按钮：已启用是绿边，未启用是灰字 */
 .pv-en-tog.on { border-color: var(--green); color: var(--green); }
