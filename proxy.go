@@ -78,9 +78,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	chatReq.Model = strings.TrimSpace(chatReq.Model)
 	switch chatReq.Model {
-	case "", "auto", "default":
-		// 未指定具体模型时，使用设置里的默认路由模式
+	case "", "auto", "default", GatewayModelID:
+		// freetoken-auto / 空模型名 / auto 都走设置里的默认路由模式
 		chatReq.Model = s.router.Config().RouteMode
+		if chatReq.Model == "" {
+			chatReq.Model = "auto-smart"
+		}
 	}
 
 	isAlias := strings.HasPrefix(chatReq.Model, "auto-")
@@ -574,25 +577,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.router.maybeReload()
-	cfg := s.router.Config()
-	data := []ModelInfo{
-		{ID: "auto-smart", Object: "model", OwnedBy: "freetoken-router"},
-		{ID: "auto-balance", Object: "model", OwnedBy: "freetoken-router"},
-		{ID: "auto-fast", Object: "model", OwnedBy: "freetoken-router"},
-	}
-	seen := map[string]bool{}
-	for _, ch := range cfg.Channels {
-		if !ch.Enabled {
-			continue
-		}
-		for _, m := range ch.Models {
-			if seen[m] {
-				continue
-			}
-			seen[m] = true
-			data = append(data, ModelInfo{ID: m, Object: "model", OwnedBy: ch.Name})
-		}
-	}
+	// 对外只暴露一个入口模型：客户端选它，真正走哪家/哪个模型由网关按 route_mode 决定。
+	// 上游模型名（含 auto-* 别名）不列出来，避免客户端绕过聚合直接绑死某一家。
+	data := []ModelInfo{{ID: GatewayModelID, Object: "model", OwnedBy: "freetoken-router"}}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(ModelsResponse{Object: "list", Data: data})
 }
@@ -610,7 +597,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "鉴权: %s\n", onOff(cfg.AuthToken != ""))
 	fmt.Fprintf(w, "渠道: %d 个，启用 %d 个\n", len(cfg.Channels), enabledChannels(cfg))
 	fmt.Fprintf(w, "热重载: 编辑 config.json 后 1 秒内生效（端口需重启）\n")
-	fmt.Fprintln(w, "\n路由模式:")
+	fmt.Fprintf(w, "\n对外模型: %s（客户端只填这一个，内部按 route_mode 选择实际上游）\n", GatewayModelID)
+	fmt.Fprintln(w, "路由模式:")
 	fmt.Fprintln(w, "  auto-smart   能力优先（同档位摊平流量）")
 	fmt.Fprintln(w, "  auto-balance 均衡（规则分类复杂度）")
 	fmt.Fprintln(w, "  auto-fast    速度优先（实测 TTFT）")

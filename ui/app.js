@@ -35,6 +35,10 @@ const I18N = {
     'console.routeMode': '当前路由模式',
     'settings.routeMode': '路由模式',
     'settings.routeModeSelect': '当前模式',
+    'settings.clientEntry': '客户端这样填',
+    'settings.clientAddr': '地址',
+    'settings.clientModel': '模型',
+    'settings.clientKey': 'Key 随意填（未设访问令牌时）',
     'route.desc.smart': '按能力分从高到低排序，同档位内摊平流量，失败自动降级',
     'route.desc.balance': '自动判断请求复杂度：简单请求走快模型，复杂请求走强模型',
     'route.desc.fast': '按实测首 token 延迟从低到高排序，同档位内摊平',
@@ -151,6 +155,10 @@ const I18N = {
     'console.routeMode': 'Current routing mode',
     'settings.routeMode': 'Routing mode',
     'settings.routeModeSelect': 'Current mode',
+    'settings.clientEntry': 'Fill in your client:',
+    'settings.clientAddr': 'Base URL',
+    'settings.clientModel': 'Model',
+    'settings.clientKey': 'Any key (no token set)',
     'route.desc.smart': 'Sorted by capability, spreading load within each tier, fail over on errors',
     'route.desc.balance': 'Classifies prompt complexity: fast models for simple requests, strong models for complex ones',
     'route.desc.fast': 'Sorted by measured time-to-first-token, spreading load within each tier',
@@ -316,6 +324,7 @@ function applyLanguage(next) {
   if (!resultTouched) $('testResult').textContent = t('chat.waiting');
   if (state.status) renderStatus(state.status);
   if (state.config) renderConfig();
+  if (state.config) renderClientEntry();
   $('cfgLanguage').value = lang;
 }
 
@@ -957,6 +966,26 @@ function updateRouteModeDesc() {
   $('routeModeDesc').textContent = t(map[m] || 'route.desc.smart');
 }
 
+// 客户端只认一个模型名，实际走哪个上游由本软件的路由模式决定（对应 Go 侧 GatewayModelID）
+const GATEWAY_MODEL = 'freetoken-auto';
+
+function clientBaseURL() {
+  let host = (($('cfgListen') && $('cfgListen').value) || '127.0.0.1').trim();
+  if (!host || host === '0.0.0.0' || host === '::') host = '127.0.0.1';
+  const port = (($('cfgPort') && $('cfgPort').value) || '34567').trim();
+  return `http://${host}:${port}/v1`;
+}
+
+// 设置页里直接写清客户端怎么填，省得用户猜该选哪个模型
+function renderClientEntry() {
+  const el = $('clientEntry');
+  if (!el) return;
+  el.innerHTML = `<span class="ce-title">${esc(t('settings.clientEntry'))}</span>`
+    + `<span class="ce-item"><span>${esc(t('settings.clientAddr'))}</span><code>${esc(clientBaseURL())}</code></span>`
+    + `<span class="ce-item"><span>${esc(t('settings.clientModel'))}</span><code>${esc(GATEWAY_MODEL)}</code></span>`
+    + `<span class="ce-item">${esc(t('settings.clientKey'))}</span>`;
+}
+
 /* ---------------- Settings ---------------- */
 
 async function loadConfig() {
@@ -969,6 +998,7 @@ async function loadConfig() {
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
   $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
   updateRouteModeDesc();
+  renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
     apiKeys: (c.api_keys && c.api_keys.length ? c.api_keys : (c.api_key ? [c.api_key] : [])).slice(),
     models: (c.models || []).slice(),
@@ -1091,6 +1121,8 @@ $('logsAuto').addEventListener('change', toggleLogsAuto);
 $('cfgLanguage').addEventListener('change', () => applyLanguage($('cfgLanguage').value));
 $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
 $('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
+$('cfgListen').addEventListener('input', renderClientEntry);
+$('cfgPort').addEventListener('input', renderClientEntry);
 
 $('cfgUiToken').addEventListener('input', () => {
   // 界面令牌只存在本浏览器，不写回 config.json

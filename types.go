@@ -202,6 +202,9 @@ type ChatRequest struct {
 	Stream   bool          `json:"stream,omitempty"`
 }
 
+// GatewayModelID 对外唯一暴露的模型名；客户端选它，实际走哪家由网关按 route_mode 决定
+const GatewayModelID = "freetoken-auto"
+
 // ModelInfo /v1/models 响应项
 type ModelInfo struct {
 	ID      string `json:"id"`

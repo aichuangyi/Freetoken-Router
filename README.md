@@ -15,9 +15,9 @@
 
 ## 快速开始
 
-1. **编辑 `dist/config.json`**，填入 API Key（Google AI Studio、Groq、硅基流动等）
+1. **编辑 `dist/config.json`**（或直接在界面「模型」页里填），给内置服务商填上 API Key
 2. **双击 `dist/FreeTokenRouter.exe`**，启动后打开独立桌面窗口（没有 exe 先运行根目录 `build.bat` 编译）
-3. 客户端（Cherry Studio、NextChat 等）base_url 改为 `http://127.0.0.1:34567/v1`
+3. 客户端（Cherry Studio、NextChat 等）只填三样：名称随便写、地址 `http://127.0.0.1:34567/v1`、模型选 `freetoken-auto`（列表里只有这一个）
 
 `auth_token` 为空时客户端 API Key 随便填；设置后必须带 `Authorization: Bearer <auth_token>`。
 
@@ -41,8 +41,9 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 ## 三种路由模式
 
-把客户端 `model` 字段填成别名即可：
+客户端 `model` 填 **`freetoken-auto`**（这是 `/v1/models` 里唯一列出的模型），网关按下面三种模式里选定的「默认路由模式」决定实际走哪家。内部别名 `auto-smart` / `auto-balance` / `auto-fast` 仍可直接指定（老配置不至于失效），但不再出现在模型清单里——避免客户端绕过聚合绑死某一家。
 
+三种模式：
 | model | 含义 | 行为 |
 |---|---|---|
 | `auto-smart` | 能力优先 | 按能力分排序，同档位内优先请求少的渠道，失败降级 |

@@ -158,6 +158,11 @@ h2 .hint { text-transform: none; letter-spacing: 0; }
 
 .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 16px; }
 
+.client-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; font-size: 12.5px; color: var(--muted); }
+.client-entry .ce-title { color: var(--text); font-weight: 600; }
+.client-entry .ce-item { display: inline-flex; align-items: center; gap: 6px; }
+.client-entry code { background: var(--code-bg); color: var(--code-text); padding: 2px 7px; border-radius: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+
 .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 760px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
