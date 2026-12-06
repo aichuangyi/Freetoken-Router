@@ -51,7 +51,8 @@ const I18N = {
     'table.modelEmpty': '还没有模型',
     'table.keyEmpty': '还没有 key 用量记录（发一次请求后出现）',
     'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
-    'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
+  'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
+  'badge.errs': '{n} 次失败',
     'badge.keyDisabled': '{n} key 禁用', 'badge.keyCooling': '{n} key 冷却',
     'channel.models': '{n} 个模型 · {k} 把 key', 'channel.dayReqs': '当日 {n} 次请求',
     'channel.empty': '还没有配置服务商，去「模型」页添加',
@@ -165,7 +166,8 @@ const I18N = {
     'table.modelEmpty': 'No models yet',
     'table.keyEmpty': 'No key usage yet (appears after the first request)',
     'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
-    'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
+  'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
+  'badge.errs': '{n} failed',
     'badge.keyDisabled': '{n} keys disabled', 'badge.keyCooling': '{n} keys cooling',
     'channel.models': '{n} models · {k} keys', 'channel.dayReqs': '{n} requests today',
     'channel.modelsOnly': '{n} models',
@@ -581,9 +583,11 @@ function renderProviderDetail() {
   const rows = models.map((m) => {
     const s = stats.find((x) => x.name === m) || {};
     const p = state.profiles[m] || null;
+    const errs = s.errs || 0;
     let st = `<span class="badge on">${t('badge.normal')}</span>`;
     if (s.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
     else if (!s.reqs) st = `<span class="badge off">${t('badge.unused')}</span>`;
+    else if (errs > 0) st = `<span class="badge err">${esc(t('badge.errs', { n: errs }))}</span>`;
     return `<tr>
       <td class="mono">${esc(m)}</td>
       <td>${p ? esc(p.capability) : '—'}</td>
