@@ -92,9 +92,10 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 }
 ```
 
-- **`listen` / `port`**：监听地址与端口。改成 `0.0.0.0` 可供局域网使用，此时**务必设置 `auth_token`**
-- **`auth_token`**：可选鉴权，留空则不校验
-- **`api_keys`**：key 池，免费额度按 key 计，多把 key 等于多份额度；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${GEMINI_KEY}"`），避免把明文 key 写进配置文件
+- **`listen` / `port`**：监听地址与端口。默认只监听回环；改成 `0.0.0.0` 暴露到局域网时**必须设置 `admin_token`（或 `auth_token`）**，否则程序拒绝启动并弹框提示
+- **`auth_token`**：客户端口令，交给 Cherry Studio 等客户端当 API Key 用；留空则 `/v1/*` 不校验。**不要**把它当管理员口令用
+- **`admin_token`**：管理员口令，保护 `/api/config`、`/api/status`、`/api/logs` 等界面接口；留空时回落用 `auth_token`
+- **`api_keys`**：key 池。注意**额度按账号/项目计**：同一账号下的多把 key 共用同一份额度，只有不同账号的 key 才能真正叠加；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${GEMINI_KEY}"`），配置文件里保留占位字面量、只在发请求时展开，所以在界面点保存不会把它落成明文；形似模板占位（`你的_`、`your_`、`xxx` 等）的 key 会被忽略并使该渠道停用
 - **`rpm` / `rpd` / `tpm`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道
 - **`capability`**：0-100 能力分；**`speed_tier`**：`ultra/fast/medium/slow`，仅作为无实测数据时的兜底
 
@@ -170,12 +171,12 @@ Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已�
 
 浏览器打开 `http://127.0.0.1:34567/`（双击 exe 默认直接开桌面窗口）查看运行状态。
 
-接口鉴权：来自本机回环地址的 `/api/status`、`/api/config` 免鉴权；把 `listen` 改成 `0.0.0.0` 暴露到局域网后，这两个接口要求 `Authorization: Bearer <auth_token>`（其余 `/v1/*` 接口本来就是全程校验）。远程访问时在界面「设置 → 界面令牌」里填一次 `auth_token` 即可，令牌只存在本浏览器，不会写回 `config.json`。
+接口鉴权：来自本机回环地址的 `/api/status`、`/api/config`、`/api/logs` 免鉴权；把 `listen` 改成 `0.0.0.0` 暴露到局域网后，这些管理接口要求 `Authorization: Bearer <admin_token>`（未设置 `admin_token` 时回落用 `auth_token`；两者都为空则直接拒绝启动）。`/v1/*` 客户端接口始终只校验 `auth_token`。远程访问时在界面「设置 → 界面令牌」里填一次口令即可，令牌只存在本浏览器，不会写回 `config.json`。
 
 ## 已知限制
 
 - 端口/监听地址改动需重启（渠道配置可热重载）
-- 流式一旦向客户端写出首帧，后续失败无法换渠道
+- 流式已改为「首个含 content 的帧」才向客户端写响应头（首帧只带 role、或上游直接回 JSON 错误时会换候选），但一旦写出仍无法再换渠道
 - 分类器目前是规则版，复杂但简短的请求可能判不准
 
 ## 待迭代
@@ -190,3 +191,8 @@ Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已�
 - [ ] `/api/logs` 改为增量读取（目前整文件读入内存）
 - [ ] `Channel.weight` 字段落地（加权分配）或从模板移除
 - [ ] 配置一键导出/导入（目前只能改 `config.json` 或走界面保存）
+- [ ] 启动/每日「体检探针」：对每个渠道发 8 token 试请求，把可用性、首 token、剩余额度直接标在「模型」页的服务商卡片上（v0.4 主线）
+- [ ] 配额粒度改为 `channel:model`（Groq 同一渠道下 70B 与 8B 的 RPD 差十倍，目前共用一个 `rpd`），并补 `tpd` 每日 token 上限
+- [ ] 设置页增加 `admin_token` 输入框（当前只能手改 `config.json`）
+- [ ] `weight` 加权分配落地，或从模板和界面里移除
+- [ ] `go test -race` 与 100 goroutine 同别名压测（本机无 gcc，需 CI 或装 mingw-w64）
