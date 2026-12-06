@@ -94,7 +94,7 @@ const I18N = {
   'providers.builtin': '内置',
   'providers.custom': '自定义',
   'providers.builtinTip': '内置服务商不可删除',
-  'providers.enable': '启用',
+  'providers.enable': '启用', 'providers.enabled': '已启用',
   'providers.delete': '删除',
   'providers.basic': '基础配置',
   'providers.models': '模型',
@@ -209,7 +209,7 @@ const I18N = {
   'providers.builtin': 'built-in',
   'providers.custom': 'custom',
   'providers.builtinTip': 'Built-in providers cannot be deleted',
-  'providers.enable': 'Enabled',
+  'providers.enable': 'Enable', 'providers.enabled': 'Enabled',
   'providers.delete': 'Delete',
   'providers.basic': 'Basics',
   'providers.models': 'Models',
@@ -369,7 +369,6 @@ function renderStatus(s) {
       <div class="hint">${esc(hint)}</div>
     </div>`).join('');
 
-  renderProbeBanner(channels);
 
   const mode = s.route_mode || 'auto-smart';
   if ($('routePill')) {
@@ -492,54 +491,7 @@ async function runProbe(channel) {
   if (state.status) renderStatus(state.status);
 }
 
-// 详情页顶部的体检卡：绿/黄/红 + 失败原因原文（用户要能分清「模型名错了」还是「key 过期了」）
-function probeCardHtml(ch) {
-  const ps = probeSummary(ch.name);
-  const rep = state.probe && state.probe.report;
-  let cls = 'idle';
-  let body = esc(t('probe.never'));
-  let when = '';
-  if (ps) {
-    cls = ps.ok === ps.total ? 'ok' : (ps.ok > 0 ? 'warn' : 'bad');
-    when = esc(agoText(rep && rep.at));
-    body = esc(t('probe.summary', { ok: ps.ok, n: ps.total }));
-    if (ps.bad) {
-      const parts = [probeKindText(ps.bad.kind)];
-      if (ps.bad.status) parts.push('HTTP ' + ps.bad.status);
-      if (ps.bad.latency_ms) parts.push(ps.bad.latency_ms + ' ms');
-      body += '<br><span class="probe-detail">' + esc(parts.join(' · ')) + '</span>';
-      if (ps.bad.detail) body += '<br><span class="probe-detail">' + esc(ps.bad.detail) + '</span>';
-    }
-  }
-  return `<div class="probe-card ${cls}">
-      <div class="probe-text">${body}${when ? ` <span class="probe-when">${when}</span>` : ''}</div>
-      <button class="small pv-probe" data-channel="${esc(ch.name)}">${t('probe.runOne')}</button>
-    </div>`;
-}
 
-// 概览页横幅：今天几家能用（只在有结果且有不健康项时醒目）
-function renderProbeBanner(channels) {
-  const el = $('probeBanner');
-  if (!el) return;
-  const rep = state.probe && state.probe.report;
-  const list = (channels || []).filter((c) => c.enabled);
-  if (!rep || !rep.items || !list.length) {
-    el.className = 'banner hidden';
-    el.innerHTML = '';
-    return;
-  }
-  let ok = 0;
-  const dead = [];
-  list.forEach((c) => {
-    const ps = probeSummary(c.name);
-    if (!ps) return;
-    if (ps.ok === ps.total) ok++;
-    else dead.push(c.name + '（' + probeKindText((ps.bad || {}).kind) + '）');
-  });
-  el.className = 'banner ' + (dead.length ? 'warn' : 'ok');
-  el.innerHTML = `<span>${esc(t('probe.banner', { ok, n: list.length, when: agoText(rep.at) }))}</span>` +
-    (dead.length ? `<span class="banner-sub">${esc(dead.join('、'))}</span>` : '');
-}
 
 // 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要 + 体检结果
 function providerRow(c, active) {
@@ -547,21 +499,11 @@ function providerRow(c, active) {
   const badge = c.builtin
     ? `<span class="badge on">${t('providers.builtin')}</span>`
     : `<span class="badge">${t('providers.custom')}</span>`;
-  const ps = probeSummary(c.name);
-  let probe = `<span class="pv-row-meta">${esc(t('probe.never'))}</span>`;
-  if (ps) {
-    const cls = ps.ok === ps.total ? 'ok' : (ps.ok > 0 ? 'warn' : 'bad');
-    const label = ps.ok === ps.total
-      ? t('probe.rowOk', { ok: ps.ok, n: ps.total })
-      : t('probe.rowBad', { kind: probeKindText((ps.bad || {}).kind), ok: ps.ok, n: ps.total });
-    probe = `<span class="pv-row-meta ${cls}">${esc(label)}</span>`;
-  }
   return `<button class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" data-name="${esc(c.name)}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
         <span class="pv-row-top">${esc(c.name)}${badge}</span>
         <span class="pv-row-meta">${esc(t('providers.meta', { models, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</span>
-        ${probe}
       </span>
     </button>`;
 }
@@ -665,34 +607,25 @@ function renderProviderDetail() {
       <td>${st}</td>
     </tr>`;
   }).join('');
-  // 内置服务商只能停用/改 key，删除按钮置灰
-  const del = ch.builtin
-    ? `<button class="small pv-del" disabled title="${esc(t('providers.builtinTip'))}">${t('providers.delete')}</button>`
-    : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
+  // 内置服务商不可删除：干脆不渲染按钮，省得摆一个永远点不动的灰按钮
+  const del = ch.builtin ? '' : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
 
-  const probeCard = probeCardHtml(ch);
   box.innerHTML = `
-    ${probeCard}
     <div class="detail-head">
-      <div>
-        <h3>${esc(ch.name)} ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}</h3>
-        <div class="sub mono">${esc(ch.base_url || '—')}</div>
+      <div class="pv-id">
+        <input class="pv-name-in" data-k="name" value="${esc(ch.name)}" spellcheck="false">
+        ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}
+        <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
       </div>
       <div class="row">
-        <label class="check"><input class="pv-en" type="checkbox" ${ch.enabled ? 'checked' : ''}> ${t('providers.enable')}</label>
+        <button class="small pv-en-tog ${ch.enabled ? 'on' : 'off'}">${ch.enabled ? t('providers.enabled') : t('providers.enable')}</button>
         ${del}
       </div>
     </div>
 
     <h4>${t('providers.basic')}</h4>
-    <div class="grid-2">
-      <label>${t('settings.name')}<input data-k="name" value="${esc(ch.name)}"></label>
-      <label>${t('settings.baseUrl')}<input data-k="base_url" value="${esc(ch.base_url || '')}"></label>
+    <div class="pv-form">
       <label>${t('settings.apiKeys')}<input data-k="api_keys" value="${esc((ch.apiKeys || []).join(', '))}"></label>
-      <label>${t('settings.rpm')}<input data-k="rpm" type="number" value="${ch.rpm || 0}"></label>
-      <label>${t('settings.rpd')}<input data-k="rpd" type="number" value="${ch.rpd || 0}"></label>
-      <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm || 0}"></label>
-      <label>${t('settings.tpd')}<input data-k="tpd" type="number" value="${ch.tpd || 0}"></label>
     </div>
 
     <h4>${t('providers.models')} <button class="small pv-fetch">${t('discover.fetch')}</button></h4>
@@ -703,8 +636,6 @@ function renderProviderDetail() {
     ${models.length
       ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
-
-    ${models.length ? modelQuotaHtml(ch, models) : ''}
 
     <h4>${t('providers.keys')} <span class="pv-row-meta">${esc(resetTxt)}</span></h4>
     ${chKeys.length
@@ -725,20 +656,8 @@ function renderProviderDetail() {
       else ch[k] = inp.value.trim();
     });
   });
-  // 按模型配额就地写回：四项都空就把该模型从 model_quotas 里删掉，
-  // 免得存下一个「全是 0」的条目，让人以为那是不限、其实是没覆盖
-  box.querySelectorAll('input[data-mq]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const model = inp.dataset.mq;
-      if (!ch.model_quotas) ch.model_quotas = {};
-      const q = Object.assign({}, ch.model_quotas[model] || {});
-      q[inp.dataset.mqk] = Math.max(0, parseInt(inp.value, 10) || 0);
-      if (['rpm', 'rpd', 'tpm', 'tpd'].some((k) => q[k] > 0)) ch.model_quotas[model] = q;
-      else delete ch.model_quotas[model];
-    });
-  });
-  box.querySelector('.pv-en').addEventListener('change', async (e) => {
-    ch.enabled = e.target.checked;
+  box.querySelector('.pv-en-tog').addEventListener('click', async () => {
+    ch.enabled = !ch.enabled;
     await persistProviders(box.querySelector('.pv-msg'));
     renderProviders(state.channels);
   });
@@ -752,24 +671,10 @@ function renderProviderDetail() {
   box.querySelectorAll('.pv-mdel').forEach((b) => {
     b.addEventListener('click', () => removeModelFromProvider(ch, b.dataset.model));
   });
-  const probeBtn = box.querySelector('.pv-probe');
-  if (probeBtn) probeBtn.addEventListener('click', () => runProbe(ch.name));
   box.querySelector('.pv-save').addEventListener('click', async () => {
     const msg = box.querySelector('.pv-msg');
     if (await persistProviders(msg)) renderProviders(state.channels);
   });
-}
-
-// 按模型配额表：只写想覆盖的字段，其余留空即沿用渠道级
-function modelQuotaHtml(ch, models) {
-  const mq = ch.model_quotas || {};
-  const cell = (m, k) => {
-    const v = ((mq[m] || {})[k]) || '';
-    return `<td><input class="mq-in" data-mq="${esc(m)}" data-mqk="${k}" type="number" min="0" placeholder="—" value="${v}"></td>`;
-  };
-  const rows = models.map((m) => `<tr><td class="mono">${esc(m)}</td>${cell(m, 'rpm')}${cell(m, 'rpd')}${cell(m, 'tpm')}${cell(m, 'tpd')}</tr>`).join('');
-  return `<h4>${t('providers.modelQuota')} <span class="pv-row-meta">${t('providers.modelQuotaTip')}</span></h4>
-    <table class="mq-table"><tr><th>${t('table.model')}</th><th>RPM</th><th>RPD</th><th>TPM</th><th>TPD</th></tr>${rows}</table>`;
 }
 
 function detailMsg() {
@@ -1200,7 +1105,6 @@ $('cfgAddProfile').addEventListener('click', () => {
 });
 
 $('providerAdd').addEventListener('click', openAddProvider);
-$('probeAll').addEventListener('click', () => runProbe(''));
 $('pvSave').addEventListener('click', addProvider);
 $('pvCancel').addEventListener('click', closeAddProvider);
 $('pvClose').addEventListener('click', closeAddProvider);

@@ -484,3 +484,16 @@ td.small { font-size: 11px; }
 .mm-row .mono { font-size: 12px; word-break: break-all; }
 #mmSearch { flex: 1; }
 .pv-fetch { margin-left: 8px; }
+/* 详情页标题行：名称 + Base URL 挤在同一行，省一行高度 */
+.pv-id { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+.pv-name-in { width: 150px; font-size: 14px; font-weight: 600; color: var(--title); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
+.pv-name-in:hover, .pv-name-in:focus { border-color: var(--line); background: var(--input); }
+.pv-url-in { flex: 1 1 260px; min-width: 220px; font-size: 11.5px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
+.pv-url-in:hover, .pv-url-in:focus { border-color: var(--line); color: var(--text); background: var(--input); }
+/* 启用开关做成按钮：已启用是绿边，未启用是灰字 */
+.pv-en-tog.on { border-color: var(--green); color: var(--green); }
+.pv-en-tog.off { color: var(--muted); }
+/* 基础配置：标签一律在输入框左边，不再一会儿在上、一会儿在左 */
+.pv-form { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.pv-form label { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; margin: 0; }
+.pv-form label input { margin: 0; }
