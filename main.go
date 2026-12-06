@@ -1,0 +1,174 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const logFileName = "freetoken-router.log"
+
+func main() {
+	_ = initLogFile()
+
+	cfg, err := loadConfigFile(configPath())
+	if err != nil {
+		fatalStartup(fmt.Sprintf("读取 config.json 出错：%v\n\n请确保 config.json 与 exe 在同一目录，且是合法 JSON。", err))
+	}
+	if err := cfg.checkExposure(); err != nil {
+		fatalStartup(err.Error())
+	}
+
+	stats := loadStats()
+	router := NewRouter(cfg, stats, configPath())
+	srv := &Server{router: router}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/chat/completions", srv.handleChat)
+	mux.HandleFunc("/v1/models", srv.handleModels)
+	mux.HandleFunc("/", srv.handleRoot)
+	mux.HandleFunc("/api/status", srv.handleAPIStatus)
+	mux.HandleFunc("/api/stats", srv.handleAPIStats)
+	mux.HandleFunc("/api/config", srv.handleAPIConfig)
+	mux.HandleFunc("/api/logs", srv.handleAPILogs)
+
+	httpSrv := &http.Server{
+		Addr:              cfg.Address(),
+		Handler:           mux,
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	serveErr := make(chan error, 1)
+	ln, err := net.Listen("tcp", cfg.Address())
+	if err != nil {
+		msg := fmt.Sprintf("端口 %s 无法监听：%v", cfg.Address(), err)
+		log.Printf("[启动失败] %s", msg)
+		router.Close()
+		showFatal("FreeToken Router", msg+"\n\n可能是另一个实例已在运行，或端口被其他程序占用。")
+		os.Exit(1)
+	}
+	go func() { serveErr <- httpSrv.Serve(ln) }()
+
+	var stopOnce sync.Once
+	stop := make(chan struct{})
+	requestStop := func() { stopOnce.Do(func() { close(stop) }) }
+
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		select {
+		case <-sig:
+			log.Println("[退出] 收到停止信号，正在保存统计...")
+			requestStop()
+		case <-stop:
+		}
+	}()
+
+	printBanner(cfg)
+
+	url := fmt.Sprintf("http://%s/", cfg.Address())
+	if openBrowserEnabled(cfg) {
+		// 等端口真正就绪再开窗口，否则首帧可能连不上
+		if err := waitReady(cfg.Address(), 5*time.Second); err != nil {
+			log.Printf("[ui] 服务尚未就绪：%v（仍然尝试打开界面）", err)
+		}
+		log.Printf("[ui] 正在打开桌面窗口 %s", url)
+		if runDesktop(url) {
+			log.Println("[ui] 窗口已关闭，准备退出")
+			requestStop()
+		} else {
+			log.Println("[ui] WebView2 不可用，回落到系统浏览器")
+			openInBrowser(url)
+		}
+	}
+
+	select {
+	case <-stop:
+	case err := <-serveErr:
+		if err != nil && err != http.ErrServerClosed {
+			log.Printf("[服务异常] %v", err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = httpSrv.Shutdown(ctx)
+	cancel()
+	router.Close()
+}
+
+// waitReady 等待本地服务端口可连接
+func waitReady(addr string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("服务未在 %s 就绪", addr)
+}
+
+func openInBrowser(url string) {
+	if err := exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start(); err != nil {
+		log.Printf("[ui] 打开浏览器失败：%v，请手动访问 %s", err, url)
+	}
+}
+
+func printBanner(cfg *Config) {
+	addr := cfg.Address()
+	log.Println("========================================")
+	log.Printf("  FreeToken Router v%s - 免费大模型聚合网关", Version)
+	log.Println("========================================")
+	log.Printf("  桌面窗口: http://%s/", addr)
+	log.Printf("  API 端点: http://%s/v1/chat/completions", addr)
+	if cfg.AuthToken != "" {
+		log.Println("  鉴权:     已开启（Authorization: Bearer <auth_token>）")
+	} else {
+		log.Println("  鉴权:     未开启（仅建议本机使用）")
+	}
+	log.Println("  路由模式: auto-smart / auto-balance / auto-fast")
+	log.Println("  热重载:   config.json 修改后自动生效")
+	log.Println("  日志:     " + logFileName)
+	log.Println("========================================")
+}
+
+func openBrowserEnabled(cfg *Config) bool {
+	if cfg.OpenBrowser == nil {
+		return true
+	}
+	return *cfg.OpenBrowser
+}
+
+// initLogFile 打开日志文件；超过 5MB 先滚动到 .1，避免长期运行后无限增长
+func initLogFile() error {
+	if fi, err := os.Stat(logFileName); err == nil && fi.Size() > 5<<20 {
+		_ = os.Remove(logFileName + ".1")
+		_ = os.Rename(logFileName, logFileName+".1")
+	}
+	f, err := os.OpenFile(logFileName, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	log.SetOutput(io.MultiWriter(f, os.Stdout))
+	return nil
+}
+
+// fatalStartup 致命错误统一出口：写日志 + 弹窗 + 退出。
+// exe 用 -H windowsgui 编译，没有控制台，只写 stderr 用户会看到"双击后什么都没发生"。
+func fatalStartup(msg string) {
+	log.Printf("[启动失败] %s", msg)
+	fmt.Fprintf(os.Stderr, "[启动失败] %s\n", msg)
+	showFatal("FreeToken Router", msg)
+	os.Exit(1)
+}

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeToken Router</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">◆</span> FreeToken<span class="brand-sub">Router</span></div>
+    <nav>
+      <button class="nav active" data-page="console"><span class="ico">▤</span><span data-i18n="nav.console">Console</span></button>
+      <button class="nav" data-page="models"><span class="ico">◈</span><span data-i18n="nav.models">Models</span></button>
+      <button class="nav" data-page="chat"><span class="ico">▣</span><span data-i18n="nav.chat">Chat</span></button>
+      <button class="nav" data-page="logs"><span class="ico">≡</span><span data-i18n="nav.logs">Logs</span></button>
+      <button class="nav" data-page="settings"><span class="ico">⚙</span><span data-i18n="nav.settings">Settings</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="kv"><span data-i18n="foot.endpoint">Endpoint</span><b id="footEndpoint">—</b></div>
+      <div class="ver" id="verText"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="page-title" id="pageTitle">Console</div>
+      <div class="top-right">
+        <span class="pill" id="routePill"></span>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- Console -->
+      <section class="page" id="page-console">
+        <div class="cards" id="statCards"></div>
+        <h2><span data-i18n="console.channels">Channels</span></h2>
+        <div id="channelList"></div>
+      </section>
+
+      <!-- Models -->
+      <section class="page hidden" id="page-models">
+        <div class="page-head">
+          <div>
+            <h2 data-i18n="providers.title">模型服务商</h2>
+            <p class="sub" data-i18n="providers.sub">内置服务商不可删除，自定义服务商可随时删除。</p>
+          </div>
+          <button id="providerAdd" class="primary" data-i18n="providers.add">+ 添加服务商</button>
+        </div>
+        <div id="providerCards" class="providers"></div>
+        <div id="providerForm" class="provider-form hidden">
+          <div class="grid-3">
+            <label><span data-i18n="providers.formName">名称</span><input id="pvName" placeholder="my-provider"></label>
+            <label><span data-i18n="providers.formUrl">Base URL</span><input id="pvUrl" placeholder="https://api.example.com/v1"></label>
+            <label><span data-i18n="providers.formKey">API Key（可留空）</span><input id="pvKey" type="password"></label>
+          </div>
+          <label><span data-i18n="providers.formModels">模型（逗号或换行分隔）</span><input id="pvModels" placeholder="model-a, model-b"></label>
+          <div class="row">
+            <button id="pvSave" class="primary" data-i18n="settings.save">保存并热重载</button>
+            <button id="pvCancel">取消</button>
+            <span id="pvMsg"></span>
+          </div>
+        </div>
+        <h2 data-i18n="providers.stats">模型画像与实测</h2>
+        <div id="modelsTable"></div>
+        <h2 data-i18n="models.keys">Key pools</h2>
+        <div id="keyTable"></div>
+      </section>
+
+      <!-- Chat -->
+      <section class="page hidden" id="page-chat">
+        <p class="sub" data-i18n="chat.sub">直接发一条消息，看它实际路由到哪个渠道。</p>
+        <div class="chat-box">
+          <textarea id="testInput" rows="6" data-i18n-ph="chat.placeholder" placeholder="输入内容…"></textarea>
+          <div class="row">
+            <select id="testModel"></select>
+            <label class="check"><input type="checkbox" id="testStream" checked> <span data-i18n="chat.stream">流式</span></label>
+            <button id="testSend" class="primary" data-i18n="chat.send">发送</button>
+            <button id="testClear" data-i18n="chat.clear">清空</button>
+          </div>
+          <div class="result" id="testResult">等待发送…</div>
+        </div>
+      </section>
+
+      <!-- Logs -->
+      <section class="page hidden" id="page-logs">
+        <div class="row">
+          <button id="logsRefresh" data-i18n="common.refresh">刷新</button>
+          <label class="check"><input type="checkbox" id="logsAuto"> <span data-i18n="logs.auto">自动刷新（2s）</span></label>
+          <span class="sub" style="margin:0" data-i18n="logs.recent">显示最近 300 行</span>
+        </div>
+        <pre class="logs" id="logBox">加载中…</pre>
+      </section>
+
+      <!-- Settings -->
+      <section class="page hidden" id="page-settings">
+        <h2 data-i18n="settings.appearance">外观</h2>
+        <div class="grid-3">
+          <label><span data-i18n="settings.language">界面语言</span>
+            <select id="cfgLanguage">
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <label><span data-i18n="settings.theme">主题</span>
+            <select id="cfgTheme">
+              <option value="dark" data-i18n="theme.dark">暗色</option>
+              <option value="light" data-i18n="theme.light">亮色</option>
+            </select>
+          </label>
+        </div>
+
+        <h2 data-i18n="settings.routeMode">路由模式</h2>
+        <div class="grid-3">
+          <label><span data-i18n="settings.routeModeSelect">当前模式</span>
+            <select id="cfgRouteMode">
+              <option value="auto-smart">auto-smart</option>
+              <option value="auto-balance">auto-balance</option>
+              <option value="auto-fast">auto-fast</option>
+            </select>
+          </label>
+        </div>
+        <p class="sub" id="routeModeDesc"></p>
+
+        <h2 data-i18n="settings.service">服务</h2>
+        <div class="grid-3">
+          <label><span data-i18n="settings.listen">监听地址</span><input id="cfgListen"></label>
+          <label><span data-i18n="settings.port">端口</span><input id="cfgPort" type="number"></label>
+          <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span><input id="cfgToken"></label>
+          <label><span data-i18n="settings.uiToken">界面令牌（远程访问时填 auth_token）</span><input id="cfgUiToken" type="password" data-i18n-ph="settings.uiTokenPh" placeholder="只保存在本浏览器"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="cfgOpenBrowser"> <span data-i18n="settings.openWindow">启动时打开桌面窗口</span></label>
+
+        <h2><span data-i18n="settings.channels">渠道</span> <button id="cfgAddChannel" class="small" data-i18n="settings.addChannel">+ 添加渠道</button></h2>
+        <div id="cfgChannels"></div>
+
+        <h2><span data-i18n="settings.profiles">模型画像</span> <button id="cfgAddProfile" class="small" data-i18n="settings.addProfile">+ 添加模型</button> <span class="hint" data-i18n="settings.profilesHint">capability 0–100；speed_tier：ultra / fast / medium / slow</span></h2>
+        <div id="cfgProfiles"></div>
+
+        <div class="row">
+          <button id="cfgSave" class="primary" data-i18n="settings.save">保存并热重载</button>
+          <span id="cfgMsg"></span>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

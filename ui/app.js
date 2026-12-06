@@ -1,0 +1,859 @@
+/* FreeToken Router 桌面界面逻辑：Console / Models / Chat / Logs / Settings */
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  status: null,
+  config: null,
+  token: (typeof localStorage !== 'undefined' && localStorage.getItem('ftr_token')) || '',
+  channels: [],
+  profiles: {},
+  logTimer: null,
+};
+
+let lang = 'zh';
+let theme = 'dark';
+let resultTouched = false;
+
+/* ---------------- 文案字典 ---------------- */
+
+const I18N = {
+  zh: {
+    'nav.console': '概览', 'nav.models': '模型', 'nav.chat': '对话', 'nav.logs': '日志', 'nav.settings': '设置',
+    'page.console': '概览', 'page.models': '模型', 'page.chat': '对话', 'page.logs': '日志', 'page.settings': '设置',
+    'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要界面令牌',
+    'token.placeholder': '访问令牌（设了 auth_token 时必填）',
+    'foot.endpoint': '端点',
+    'console.sub': '{enabled}/{total} 个渠道在线 · {models} 个模型 · 端点 {addr}',
+    'console.channels': '渠道', 'console.routing': '路由',
+    'console.routeLabel': '路由模式：',
+    'route.smart': '能力优先，同档位摊平流量，失败降级',
+    'route.balance': '简单请求走快模型，复杂请求走强模型',
+    'route.fast': '按实测首 token 延迟排序，同档位摊平',
+    'console.routeMode': '当前路由模式',
+    'settings.routeMode': '路由模式',
+    'settings.routeModeSelect': '当前模式',
+    'route.desc.smart': '按能力分从高到低排序，同档位内摊平流量，失败自动降级',
+    'route.desc.balance': '自动判断请求复杂度：简单请求走快模型，复杂请求走强模型',
+    'route.desc.fast': '按实测首 token 延迟从低到高排序，同档位内摊平',
+    'stat.requests': '总请求成功数', 'stat.requestsHint': '全部模型累计',
+    'stat.daySuccess': '当日请求成功数', 'stat.daySuccessHint': '今日累计',
+    'stat.channels': '渠道', 'stat.channelsHint': '启用 / 总数',
+    'models.sub': '模型画像与实测数据；能力分和速度档可在设置里修改。',
+    'models.keys': 'Key 池',
+    'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
+    'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': '请求', 'table.status': '状态',
+    'table.key': 'Key（哈希）', 'table.dayReqs': '当日请求', 'table.dayTokens': '当日 token',
+    'table.modelEmpty': '还没有模型',
+    'table.keyEmpty': '还没有 key 用量记录（发一次请求后出现）',
+    'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
+    'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
+    'badge.keyDisabled': '{n} key 禁用', 'badge.keyCooling': '{n} key 冷却',
+    'channel.models': '{n} 个模型 · {k} 把 key', 'channel.dayReqs': '当日 {n} 次请求',
+    'channel.modelsOnly': '{n} 个模型',
+    'channel.empty': '还没有配置渠道，去设置添加',
+    'channel.noEnabled': '没有已启用的渠道（去设置里启用）',
+    'channel.total': '总请求',
+    'channel.success': '成功率 {p}',
+    'channel.ttft': '首token {ms}',
+    'channel.tokens': '共 {n} tokens',
+    'channel.shareShort': '占比 {p}%',
+    'chat.sub': '直接发一条消息，看它实际路由到哪个渠道。',
+    'chat.placeholder': '输入内容，例如：帮我把这段文案翻译成英文',
+    'chat.stream': '流式', 'chat.send': '发送', 'chat.clear': '清空',
+    'chat.waiting': '等待发送…', 'chat.sending': '发送中…', 'chat.noInput': '请输入内容', 'chat.emptyResponse': '（上游返回空响应）',
+    'chat.requestFailed': '请求失败：', 'chat.http': 'HTTP {code} · 路由 {route} · {ms}',
+    'chat.defaultMode': '默认模式',
+    'logs.refresh': '刷新', 'logs.auto': '自动刷新（2s）', 'logs.recent': '显示最近 300 行',
+    'logs.loading': '加载中…', 'logs.empty': '(日志为空)', 'logs.failed': '读取失败：',
+    'settings.appearance': '外观', 'settings.language': '界面语言', 'settings.theme': '主题',
+    'theme.dark': '暗色', 'theme.light': '亮色',
+    'settings.service': '服务', 'settings.listen': '监听地址', 'settings.port': '端口',
+    'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
+    'settings.uiToken': '界面令牌（远程访问时填 auth_token）', 'settings.uiTokenPh': '只保存在本浏览器',
+    'settings.channels': '渠道', 'settings.addChannel': '+ 添加渠道',
+    'settings.profiles': '模型画像', 'settings.profilesHint': 'capability 0–100；speed_tier：ultra / fast / medium / slow',
+    'settings.addProfile': '+ 添加模型', 'settings.newProfile': '新模型',
+    'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
+    'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
+    'settings.apiKeys': 'API Keys（逗号分隔）', 'settings.models': '模型（逗号分隔）',
+    'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）',
+    'settings.enable': '启用', 'settings.profileName': '模型', 'settings.profileCap': '能力分',
+    'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新渠道',
+    'common.refresh': '刷新',
+    'providers.title': '模型服务商',
+    'providers.sub': '内置服务商不可删除，自定义服务商可随时删除。点「编辑」跳到设置页修改地址、Key 与模型。',
+    'providers.add': '+ 添加服务商',
+    'providers.builtin': '内置',
+    'providers.custom': '自定义',
+    'providers.builtinTip': '内置服务商不可删除',
+    'providers.enable': '启用',
+    'providers.delete': '删除',
+    'providers.edit': '编辑',
+    'providers.meta': '{models} 个模型 · {keys} 个 Key · {reqs} 次请求',
+    'providers.noModels': '未配置模型',
+    'providers.more': '+{n}',
+    'providers.empty': '还没有服务商，点右上角「添加服务商」开始。',
+    'providers.formName': '名称',
+    'providers.formUrl': 'Base URL',
+    'providers.formKey': 'API Key（可留空）',
+    'providers.formModels': '模型（逗号或换行分隔）',
+    'providers.required': '名称、Base URL、模型都要填',
+    'providers.dup': '名称已存在，换一个',
+    'providers.saved': '已保存并热重载',
+    'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
+    'providers.stats': '模型画像与实测',
+  },
+  en: {
+    'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
+    'page.console': 'Console', 'page.models': 'Models', 'page.chat': 'Chat', 'page.logs': 'Logs', 'page.settings': 'Settings',
+    'pill.api': 'API', 'pill.live': 'Live', 'pill.authOn': 'auth on', 'pill.authOff': 'local', 'pill.needToken': 'UI token required',
+    'token.placeholder': 'Access token (required if auth_token is set)',
+    'foot.endpoint': 'Endpoint',
+    'console.sub': '{enabled}/{total} channels online · {models} models · endpoint {addr}',
+    'console.channels': 'Channels', 'console.routing': 'Routing',
+    'console.routeLabel': 'Routing mode: ',
+    'route.smart': 'Capability first, spread load within tier, fail over',
+    'route.balance': 'Fast models for simple prompts, strong models for complex ones',
+    'route.fast': 'Sorted by measured time-to-first-token, spread within tier',
+    'console.routeMode': 'Current routing mode',
+    'settings.routeMode': 'Routing mode',
+    'settings.routeModeSelect': 'Current mode',
+    'route.desc.smart': 'Sorted by capability, spreading load within each tier, fail over on errors',
+    'route.desc.balance': 'Classifies prompt complexity: fast models for simple requests, strong models for complex ones',
+    'route.desc.fast': 'Sorted by measured time-to-first-token, spreading load within each tier',
+    'stat.requests': 'Successful requests', 'stat.requestsHint': 'Across all models',
+    'stat.daySuccess': 'Successful today', 'stat.daySuccessHint': 'today',
+    'stat.channels': 'Channels', 'stat.channelsHint': 'Enabled / total',
+    'models.sub': 'Model profiles and measurements; edit capability and speed tier in Settings.',
+    'models.keys': 'Key pools',
+    'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
+    'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': 'Requests', 'table.status': 'Status',
+    'table.key': 'Key (hash)', 'table.dayReqs': 'Requests today', 'table.dayTokens': 'Tokens today',
+    'table.modelEmpty': 'No models yet',
+    'table.keyEmpty': 'No key usage yet (appears after the first request)',
+    'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
+    'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
+    'badge.keyDisabled': '{n} keys disabled', 'badge.keyCooling': '{n} keys cooling',
+    'channel.models': '{n} models · {k} keys', 'channel.dayReqs': '{n} requests today',
+    'channel.modelsOnly': '{n} models',
+    'channel.empty': 'No channels yet — add one in Settings',
+    'channel.noEnabled': 'No enabled channels (enable one in Settings)',
+    'channel.total': 'total requests',
+    'channel.success': '{p} success',
+    'channel.ttft': 'TTFT {ms}',
+    'channel.tokens': '{n} tokens',
+    'channel.shareShort': '{p}% share',
+    'chat.sub': 'Send a message to see which channel it routes to.',
+    'chat.placeholder': 'Type something, e.g. translate this into English',
+    'chat.stream': 'Stream', 'chat.send': 'Send', 'chat.clear': 'Clear',
+    'chat.waiting': 'Ready.', 'chat.sending': 'Sending…', 'chat.noInput': 'Enter some text first', 'chat.emptyResponse': '(upstream returned an empty response)',
+    'chat.requestFailed': 'Request failed: ', 'chat.http': 'HTTP {code} · route {route} · {ms}',
+    'chat.defaultMode': 'default mode',
+    'logs.refresh': 'Refresh', 'logs.auto': 'Auto refresh (2s)', 'logs.recent': 'Last 300 lines',
+    'logs.loading': 'Loading…', 'logs.empty': '(log is empty)', 'logs.failed': 'Failed to read: ',
+    'settings.appearance': 'Appearance', 'settings.language': 'Language', 'settings.theme': 'Theme',
+    'theme.dark': 'Dark', 'theme.light': 'Light',
+    'settings.service': 'Service', 'settings.listen': 'Listen address', 'settings.port': 'Port',
+    'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
+    'settings.uiToken': 'UI token (fill auth_token for remote access)', 'settings.uiTokenPh': 'stored in this browser only',
+    'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
+    'settings.profiles': 'Model profiles', 'settings.profilesHint': 'capability 0–100; speed_tier: ultra / fast / medium / slow',
+    'settings.addProfile': '+ Add model', 'settings.newProfile': 'new model',
+    'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
+    'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
+    'settings.apiKeys': 'API Keys (comma separated)', 'settings.models': 'Models (comma separated)',
+    'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)',
+    'settings.enable': 'Enabled', 'settings.profileName': 'Model', 'settings.profileCap': 'Capability',
+    'settings.profileTier': 'Speed tier', 'settings.noProfiles': 'No profiles yet', 'settings.newChannel': 'New channel',
+    'common.refresh': 'Refresh',
+    'providers.title': 'Model providers',
+    'providers.sub': 'Built-in providers cannot be deleted. Custom providers can be removed at any time. Use Edit to jump to Settings for URL, keys and models.',
+    'providers.add': '+ Add provider',
+    'providers.builtin': 'built-in',
+    'providers.custom': 'custom',
+    'providers.builtinTip': 'Built-in providers cannot be deleted',
+    'providers.enable': 'Enabled',
+    'providers.delete': 'Delete',
+    'providers.edit': 'Edit',
+    'providers.meta': '{models} models · {keys} keys · {reqs} requests',
+    'providers.noModels': 'no models',
+    'providers.more': '+{n}',
+    'providers.empty': 'No providers yet. Use “Add provider” in the top right corner.',
+    'providers.formName': 'Name',
+    'providers.formUrl': 'Base URL',
+    'providers.formKey': 'API key (optional)',
+    'providers.formModels': 'Models (comma or newline separated)',
+    'providers.required': 'Name, Base URL and models are required',
+    'providers.dup': 'That name already exists',
+    'providers.saved': 'Saved and hot-reloaded',
+    'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
+    'providers.stats': 'Model profiles and measurements',
+  },
+};
+
+function t(key, vars) {
+  let s = (I18N[lang] && I18N[lang][key]) || I18N.zh[key] || key;
+  if (vars) {
+    Object.keys(vars).forEach((k) => {
+      s = s.split('{' + k + '}').join(String(vars[k]));
+    });
+  }
+  return s;
+}
+
+/* ---------------- 基础工具 ---------------- */
+
+function getToken() { return state.token || ''; }
+
+function authHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) h['Authorization'] = 'Bearer ' + token;
+  return h;
+}
+
+async function api(path, opts = {}) {
+  const resp = await fetch(path, Object.assign({}, opts, { headers: authHeaders() }));
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+  if (!resp.ok) {
+    const msg = (data && data.error && data.error.message) || text || resp.status;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmt(v, digits = 1) {
+  return v ? Number(v).toFixed(digits) : '—';
+}
+
+/* ---------------- 语言与主题 ---------------- */
+
+function applyLanguage(next) {
+  lang = next === 'en' ? 'en' : 'zh';
+  localStorage.setItem('ftr_lang', lang);
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPh);
+  });
+
+  const active = document.querySelector('.nav.active');
+  if (active) $('pageTitle').textContent = t('page.' + active.dataset.page);
+  if (!resultTouched) $('testResult').textContent = t('chat.waiting');
+  if (state.status) renderStatus(state.status);
+  if (state.config) renderConfig();
+  $('cfgLanguage').value = lang;
+}
+
+function applyTheme(next) {
+  theme = next === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('ftr_theme', theme);
+  $('cfgTheme').value = theme;
+}
+
+/* ---------------- 页面切换 ---------------- */
+
+function showPage(name) {
+  document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.page === name));
+  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('hidden', p.id !== 'page-' + name));
+  $('pageTitle').textContent = t('page.' + name);
+  if (name === 'console') loadStatus();
+  if (name === 'logs') loadLogs();
+  if (name === 'settings' && !state.config) loadConfig();
+  if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); }
+}
+
+/* ---------------- 概览 / 模型 ---------------- */
+
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    state.status = s;
+    renderStatus(s);
+  } catch (e) {
+    // 远程访问且没填界面令牌时会 401：给出提示，引导去设置页填写
+    if (String(e.message || '').indexOf('invalid api key') >= 0 && $('routePill')) {
+      $('routePill').textContent = t('pill.needToken');
+    }
+  }
+}
+
+function renderStatus(s) {
+  const models = s.models || [];
+  const channels = s.channels || [];
+  const enabled = channels.filter((c) => c.enabled).length;
+  const totalReqs = models.reduce((a, m) => a + (m.reqs || 0), 0);
+
+  $('footEndpoint').textContent = s.address;
+  $('verText').textContent = 'v' + (s.version || '');
+
+  $('statCards').innerHTML = [
+    [t('stat.requests'), String(totalReqs), t('stat.requestsHint')],
+    [t('stat.daySuccess'), String(s.day_success || 0), t('stat.daySuccessHint')],
+    [t('stat.channels'), `${enabled}/${channels.length}`, t('stat.channelsHint')],
+  ].map(([k, v, hint], i) => `
+    <div class="card">
+      <div class="k">${esc(k)}</div>
+      <div class="v ${i === 0 ? 'green' : ''}">${esc(v)}</div>
+      <div class="hint">${esc(hint)}</div>
+    </div>`).join('');
+
+  const mode = s.route_mode || 'auto-smart';
+  if ($('routePill')) {
+    $('routePill').innerHTML = `${esc(t('console.routeLabel'))}<b>${esc(mode)}</b>`;
+  }
+
+  const enabledChannels = channels
+    .filter((c) => c.enabled)
+    .sort((a, b) => (b.reqs || 0) - (a.reqs || 0));
+  const totalTraffic = enabledChannels.reduce((a, c) => a + (c.reqs || 0), 0);
+  $('channelList').innerHTML = enabledChannels.map((c, i) => {
+    const reqs = c.reqs || 0;
+    const errs = c.errs || 0;
+    const succ = reqs ? ((reqs - errs) / reqs * 100) : null;
+    const share = totalTraffic ? (reqs / totalTraffic * 100) : 0;
+    const dayReqs = (c.keys || []).reduce((a, k) => a + (k.day_reqs || 0), 0);
+    const ttft = c.ttft > 0 ? Math.round(c.ttft) + ' ms' : '—';
+    const succTxt = succ == null ? '—' : succ.toFixed(1) + '%';
+    const meta = [
+      t('channel.modelsOnly', { n: (c.models || []).length }),
+      t('channel.success', { p: succTxt }),
+      t('channel.ttft', { ms: ttft }),
+    ].join(' · ');
+    const day = `${t('channel.dayReqs', { n: dayReqs })} · ${t('channel.shareShort', { p: share.toFixed(0) })}`;
+    return `<div class="channel">
+      <div class="ch-line">
+        <div class="name"><span class="rank">#${i + 1}</span><span>${esc(c.name)}</span></div>
+        <div class="chan-total"><b>${reqs.toLocaleString()}</b><span>${t('channel.total')}</span></div>
+      </div>
+      <div class="ch-line">
+        <div class="chan-meta">${meta}</div>
+        <div class="chan-day">${day}</div>
+      </div>
+    </div>`;
+  }).join('') || `<div class="channel">${channels.length ? t('channel.noEnabled') : t('channel.empty')}</div>`;
+
+  renderProviders(channels);
+  renderModelsTables(models, channels);
+
+  const select = $('testModel');
+  const current = select.value;
+  const names = new Set(models.map((m) => m.name));
+  const options = ['auto', 'auto-smart', 'auto-balance', 'auto-fast', ...Array.from(names).sort()];
+  select.innerHTML = options.map((m) => {
+    const label = m === 'auto' ? `auto · ${t('chat.defaultMode')}` : m;
+    return `<option value="${esc(m)}">${esc(label)}</option>`;
+  }).join('');
+  if (options.includes(current)) select.value = current;
+}
+
+function renderModelsTables(models, channels) {
+  const rows = models.slice().sort((a, b) => b.capability - a.capability).map((m) => {
+    let st = `<span class="badge on">${t('badge.normal')}</span>`;
+    if (m.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
+    else if (!m.reqs) st = `<span class="badge off">${t('badge.unused')}</span>`;
+    return `<tr>
+      <td>${esc(m.name)}</td>
+      <td>${m.capability}</td>
+      <td class="mono">${esc(m.speed_tier)}</td>
+      <td>${fmt(m.ttft, 0)}</td>
+      <td>${fmt(m.tps)}</td>
+      <td>${m.reqs || 0}</td>
+      <td>${st}</td>
+    </tr>`;
+  }).join('');
+
+  $('modelsTable').innerHTML = models.length
+    ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.tps')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th></tr>${rows}</table>`
+    : `<div class="channel">${t('table.modelEmpty')}</div>`;
+
+  const keyRows = [];
+  channels.forEach((c) => {
+    (c.keys || []).forEach((k) => {
+      let st = `<span class="badge on">${t('badge.normal')}</span>`;
+      if (k.disabled) st = `<span class="badge err">${t('badge.disabled')}</span>`;
+      else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')}</span>`;
+      keyRows.push(`<tr>
+        <td class="mono">${esc(k.id)}</td>
+        <td>${k.day_reqs || 0}</td>
+        <td>${k.day_tokens || 0}</td>
+        <td>${st}</td>
+      </tr>`);
+    });
+  });
+  $('keyTable').innerHTML = keyRows.length
+    ? `<table><tr><th>${t('table.key')}</th><th>${t('table.dayReqs')}</th><th>${t('table.dayTokens')}</th><th>${t('table.status')}</th></tr>${keyRows.join('')}</table>`
+    : `<div class="channel">${t('table.keyEmpty')}</div>`;
+}
+
+
+/* ---------------- 服务商（模型页） ---------------- */
+
+// config 还没加载过时先拉一次，服务商增删改都要基于 state.channels
+async function ensureConfig() {
+  if (!state.config) await loadConfig();
+}
+
+function findChannel(name) {
+  return state.channels.find((c) => c.name === name);
+}
+
+function providerCard(c) {
+  const models = c.models || [];
+  const shown = models.slice(0, 6).map((m) => `<span class="chip mono">${esc(m)}</span>`).join('');
+  const more = models.length > 6 ? `<span class="chip">+${models.length - 6}</span>` : '';
+  const badge = c.builtin
+    ? `<span class="badge on">${t('providers.builtin')}</span>`
+    : `<span class="badge">${t('providers.custom')}</span>`;
+  // 内置厂商只允许停用/改 key，删除按钮置灰
+  const del = c.builtin
+    ? `<button class="small pv-del" disabled title="${esc(t('providers.builtinTip'))}">${t('providers.delete')}</button>`
+    : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
+  return `
+    <div class="provider" data-name="${esc(c.name)}">
+      <div class="pv-head">
+        <div class="pv-name">${esc(c.name)} ${badge}</div>
+        <label class="check"><input class="pv-toggle" type="checkbox" ${c.enabled ? 'checked' : ''}> ${t('providers.enable')}</label>
+      </div>
+      <div class="pv-url mono">${esc(c.base_url || '—')}</div>
+      <div class="pv-meta">${esc(t('providers.meta', { models: models.length, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</div>
+      <div class="pv-models">${shown || `<span class="chip">${esc(t('providers.noModels'))}</span>`}${more}</div>
+      <div class="pv-actions">
+        <button class="small pv-edit">${t('providers.edit')}</button>${del}
+      </div>
+    </div>`;
+}
+
+function renderProviders(channels) {
+  const box = $('providerCards');
+  if (!box) return;
+  box.innerHTML = channels.length
+    ? channels.map(providerCard).join('')
+    : `<div class="channel">${t('providers.empty')}</div>`;
+  box.querySelectorAll('.provider').forEach((el) => {
+    const name = el.dataset.name;
+    el.querySelector('.pv-toggle').addEventListener('change', (e) => toggleProvider(name, e.target.checked));
+    const del = el.querySelector('.pv-del');
+    if (del && !del.disabled) del.addEventListener('click', () => deleteProvider(name));
+    el.querySelector('.pv-edit').addEventListener('click', () => {
+      showPage('settings');
+      focusChannel(name);
+    });
+  });
+}
+
+// 写回 config.json 后重载配置与状态，保证卡片与状态页数据一致
+async function persistProviders(msgEl) {
+  try {
+    await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
+    await loadConfig();
+    await loadStatus();
+    if (msgEl) msgEl.innerHTML = `<span class="badge on">${t('providers.saved')}</span>`;
+    return true;
+  } catch (e) {
+    if (msgEl) msgEl.innerHTML = `<span class="badge err">${esc(e.message)}</span>`;
+    return false;
+  }
+}
+
+async function toggleProvider(name, on) {
+  await ensureConfig();
+  const ch = findChannel(name);
+  if (!ch) return;
+  ch.enabled = !!on;
+  await persistProviders();
+}
+
+async function deleteProvider(name) {
+  await ensureConfig();
+  const ch = findChannel(name);
+  if (!ch || ch.builtin) return; // 内置厂商不给删
+  if (!window.confirm(t('providers.confirmDelete', { name }))) return;
+  state.channels = state.channels.filter((c) => c.name !== name);
+  await persistProviders();
+}
+
+async function addProvider() {
+  const msg = $('pvMsg');
+  const name = $('pvName').value.trim();
+  const base = $('pvUrl').value.trim();
+  const key = $('pvKey').value.trim();
+  const models = splitList($('pvModels').value);
+  if (!name || !base || !models.length) {
+    msg.innerHTML = `<span class="badge err">${t('providers.required')}</span>`;
+    return;
+  }
+  await ensureConfig();
+  if (findChannel(name)) {
+    msg.innerHTML = `<span class="badge err">${t('providers.dup')}</span>`;
+    return;
+  }
+  state.channels.push({
+    name, base_url: base, apiKeys: key ? [key] : [], models,
+    enabled: true, builtin: false, rpm: 0, rpd: 0, tpm: 0,
+  });
+  // 新模型补一条默认画像，否则路由排序里没有分数
+  models.forEach((m) => {
+    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
+  });
+  if (await persistProviders(msg)) {
+    ['pvName', 'pvUrl', 'pvKey', 'pvModels'].forEach((id) => { $(id).value = ''; });
+    $('providerForm').classList.add('hidden');
+    setTimeout(() => { msg.innerHTML = ''; }, 1500);
+  }
+}
+
+// 跳到设置页并高亮对应渠道卡片
+function focusChannel(name) {
+  const box = $('cfgChannels');
+  if (!box) return;
+  const el = Array.from(box.children).find((d) => {
+    const inp = d.querySelector('input[data-k="name"]');
+    return inp && inp.value === name;
+  });
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1400);
+}
+/* ---------------- Chat ---------------- */
+
+function elapsed(t0) { return Math.round(performance.now() - t0) + ' ms'; }
+
+async function sendTest() {
+  const model = $('testModel').value;
+  const content = $('testInput').value.trim();
+  const box = $('testResult');
+  if (!content) { box.textContent = t('chat.noInput'); return; }
+
+  resultTouched = true;
+  const stream = $('testStream').checked;
+  const t0 = performance.now();
+  box.textContent = t('chat.sending');
+  try {
+    const resp = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ model, messages: [{ role: 'user', content }], stream }),
+    });
+    const route = resp.headers.get('X-FreeToken-Route') || '—';
+    const meta = (code) => t('chat.http', { code, route, ms: elapsed(t0) });
+
+    if (!resp.ok) {
+      const text = await resp.text();
+      box.innerHTML = `<div class="meta">${esc(meta(resp.status))}</div>` + esc(text);
+      return;
+    }
+
+    let body = '';
+    if (stream) {
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let pending = '';
+      let text = '';
+      const paint = () => {
+        box.innerHTML = `<div class="meta">${esc(meta(200))} · ${esc(t('chat.stream'))}</div>`
+          + esc(text || t('chat.sending'));
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, nl).trim();
+          pending = pending.slice(nl + 1);
+          if (line.indexOf('data:') !== 0) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          body += payload + '\n';
+          try {
+            const chunk = JSON.parse(payload);
+            (chunk.choices || []).forEach((c) => {
+              const delta = c.delta || c.message || {};
+              if (typeof delta.content === 'string') text += delta.content;
+              else if (Array.isArray(delta.content)) {
+                delta.content.forEach((p) => { if (p && typeof p.text === 'string') text += p.text; });
+              }
+            });
+          } catch (err) { /* 非 JSON 帧忽略，原始内容仍保留在 body 里 */ }
+        }
+        paint();
+      }
+      box.innerHTML = `<div class="meta">${esc(meta(200))} · ${esc(t('chat.stream'))}</div>`
+        + esc(text || body || t('chat.emptyResponse'));
+      return;
+    }
+    body = await resp.text();
+    box.innerHTML = `<div class="meta">${esc(meta(200))}</div>` + esc(body);
+  } catch (e) {
+    box.textContent = t('chat.requestFailed') + e.message;
+  }
+}
+
+/* ---------------- Logs ---------------- */
+
+async function loadLogs() {
+  try {
+    const d = await api('/api/logs?lines=300');
+    const lines = d.lines || [];
+    $('logBox').textContent = lines.length ? lines.join('\n') : t('logs.empty');
+    $('logBox').scrollTop = $('logBox').scrollHeight;
+  } catch (e) {
+    $('logBox').textContent = t('logs.failed') + e.message;
+  }
+}
+
+function toggleLogsAuto() {
+  if (state.logTimer) { clearInterval(state.logTimer); state.logTimer = null; }
+  if ($('logsAuto').checked) state.logTimer = setInterval(loadLogs, 2000);
+}
+
+function updateRouteModeDesc() {
+  const m = $('cfgRouteMode').value || 'auto-smart';
+  const map = {
+    'auto-smart': 'route.desc.smart',
+    'auto-balance': 'route.desc.balance',
+    'auto-fast': 'route.desc.fast',
+  };
+  $('routeModeDesc').textContent = t(map[m] || 'route.desc.smart');
+}
+
+/* ---------------- Settings ---------------- */
+
+async function loadConfig() {
+  const cfg = await api('/api/config');
+  state.config = cfg;
+  $('cfgListen').value = cfg.listen || '127.0.0.1';
+  $('cfgPort').value = cfg.port || 34567;
+  $('cfgToken').value = cfg.auth_token || '';
+  $('cfgUiToken').value = state.token || '';
+  $('cfgOpenBrowser').checked = cfg.open_browser !== false;
+  $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
+  updateRouteModeDesc();
+  state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
+    apiKeys: (c.api_keys || []).slice(),
+    models: (c.models || []).slice(),
+    enabled: !!c.enabled,
+    rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
+  }));
+  state.profiles = Object.assign({}, cfg.profiles || {});
+  if (cfg.language) applyLanguage(cfg.language);
+  if (cfg.theme) applyTheme(cfg.theme);
+  renderConfig();
+}
+
+function renderConfig() {
+  const box = $('cfgChannels');
+  box.innerHTML = '';
+
+  state.channels.forEach((ch, i) => {
+    const div = document.createElement('div');
+    div.className = 'cfg-channel';
+    div.innerHTML = `
+      <div class="top"><b>${esc(ch.name || '(未命名)')}</b>
+        <button class="danger small" data-del>${t('settings.delete')}</button></div>
+      <div class="grid">
+        <label>${t('settings.name')}<input data-k="name" value="${esc(ch.name)}"></label>
+        <label>${t('settings.baseUrl')}<input data-k="base_url" value="${esc(ch.base_url)}"></label>
+        <label>${t('settings.apiKeys')}<input data-k="api_keys" value="${esc((ch.apiKeys || []).join(', '))}"></label>
+        <label>${t('settings.models')}<input data-k="models" value="${esc((ch.models || []).join(', '))}"></label>
+        <label>${t('settings.rpm')}<input data-k="rpm" type="number" value="${ch.rpm}"></label>
+        <label>${t('settings.rpd')}<input data-k="rpd" type="number" value="${ch.rpd}"></label>
+        <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm}"></label>
+        <label class="check"><input data-k="enabled" type="checkbox" ${ch.enabled ? 'checked' : ''}> ${t('settings.enable')}</label>
+      </div>`;
+
+    div.querySelectorAll('input[data-k]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const k = inp.dataset.k;
+        if (k === 'api_keys') ch.apiKeys = splitList(inp.value);
+        else if (k === 'models') ch.models = splitList(inp.value);
+        else if (k === 'enabled') ch.enabled = inp.checked;
+        else if (['rpm', 'rpd', 'tpm'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
+        else ch[k] = inp.value.trim();
+      });
+    });
+    div.querySelector('[data-del]').addEventListener('click', () => {
+      state.channels.splice(i, 1);
+      renderConfig();
+    });
+    box.appendChild(div);
+  });
+
+  const pb = $('cfgProfiles');
+  pb.innerHTML = '';
+  Object.keys(state.profiles).sort().forEach((m) => pb.appendChild(profileRow(m, state.profiles[m])));
+  if (!Object.keys(state.profiles).length) {
+    pb.innerHTML = `<div class="cfg-channel">${t('settings.noProfiles')}</div>`;
+  }
+}
+
+function profileRow(name, p) {
+  const row = document.createElement('div');
+  row.className = 'cfg-channel';
+  row.style.display = 'flex';
+  row.style.gap = '12px';
+  row.style.alignItems = 'flex-end';
+  row.innerHTML = `
+    <label style="flex:2">${t('settings.profileName')}<input class="p-name" value="${esc(name)}"></label>
+    <label style="flex:1">${t('settings.profileCap')}<input class="p-cap" type="number" value="${p.capability || 0}"></label>
+    <label style="flex:1">${t('settings.profileTier')}
+      <select class="p-tier">
+        ${['ultra', 'fast', 'medium', 'slow'].map((x) => `<option ${p.speed_tier === x ? 'selected' : ''}>${x}</option>`).join('')}
+      </select></label>
+    <button class="danger small p-del">${t('settings.delete')}</button>`;
+
+  const inName = row.querySelector('.p-name');
+  const inCap = row.querySelector('.p-cap');
+  const inTier = row.querySelector('.p-tier');
+
+  const apply = () => {
+    if (!inName.value.trim()) return;
+    delete state.profiles[name];
+    state.profiles[inName.value.trim()] = {
+      capability: Math.max(0, Math.min(100, parseInt(inCap.value, 10) || 0)),
+      speed_tier: inTier.value,
+    };
+  };
+  inName.addEventListener('input', apply);
+  inCap.addEventListener('input', apply);
+  inTier.addEventListener('change', apply);
+  row.querySelector('.p-del').addEventListener('click', () => {
+    delete state.profiles[name];
+    renderConfig();
+  });
+  return row;
+}
+
+function splitList(s) {
+  return s.split(',').map((x) => x.trim()).filter(Boolean);
+}
+
+// 组装提交给 /api/config 的载荷（设置页与模型页共用）
+function configPayload() {
+  return {
+    listen: $('cfgListen').value.trim() || '127.0.0.1',
+    port: parseInt($('cfgPort').value, 10) || 34567,
+    auth_token: $('cfgToken').value.trim(),
+    open_browser: $('cfgOpenBrowser').checked,
+    language: lang,
+    theme: theme,
+    route_mode: $('cfgRouteMode').value || 'auto-smart',
+    channels: state.channels.map((c) => ({
+      name: c.name.trim(),
+      base_url: c.base_url.trim(),
+      api_keys: c.apiKeys,
+      models: c.models,
+      enabled: !!c.enabled,
+      builtin: !!c.builtin,
+      rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
+    })),
+    profiles: state.profiles,
+  };
+}
+
+async function saveConfig() {
+  const cfg = configPayload();
+  try {
+    await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
+    state.token = cfg.auth_token || localStorage.getItem('ftr_token') || '';
+    $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
+    await loadStatus();
+  } catch (e) {
+    $('cfgMsg').innerHTML = `<span class="badge err">${t('settings.saveFailed')}${esc(e.message)}</span>`;
+  }
+}
+
+/* ---------------- 初始化 ---------------- */
+
+document.querySelectorAll('.nav').forEach((btn) => {
+  btn.addEventListener('click', () => showPage(btn.dataset.page));
+});
+
+
+$('testSend').addEventListener('click', sendTest);
+$('testClear').addEventListener('click', () => {
+  resultTouched = false;
+  $('testResult').textContent = t('chat.waiting');
+  $('testInput').focus();
+});
+
+$('logsRefresh').addEventListener('click', loadLogs);
+$('logsAuto').addEventListener('change', toggleLogsAuto);
+
+$('cfgLanguage').addEventListener('change', () => applyLanguage($('cfgLanguage').value));
+$('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
+$('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
+
+$('cfgAddChannel').addEventListener('click', () => {
+  state.channels.push({
+    name: t('settings.newChannel'),
+    base_url: '', apiKeys: [], models: [], enabled: true, rpm: 0, rpd: 0, tpm: 0,
+  });
+  renderConfig();
+});
+$('cfgUiToken').addEventListener('input', () => {
+  // 界面令牌只存在本浏览器，不写回 config.json
+  const v = $('cfgUiToken').value.trim();
+  state.token = v;
+  if (v) localStorage.setItem('ftr_token', v);
+  else localStorage.removeItem('ftr_token');
+  if (v) loadStatus();
+});
+
+$('cfgAddProfile').addEventListener('click', () => {
+  let n = Object.keys(state.profiles).length + 1;
+  let name = `new-model-${n}`;
+  while (state.profiles[name]) name = `new-model-${++n}`;
+  state.profiles[name] = { capability: 70, speed_tier: 'medium' };
+  renderConfig();
+});
+
+$('providerAdd').addEventListener('click', () => {
+  $('providerForm').classList.toggle('hidden');
+  $('pvMsg').innerHTML = '';
+  $('pvName').focus();
+});
+$('pvSave').addEventListener('click', addProvider);
+$('pvCancel').addEventListener('click', () => {
+  $('providerForm').classList.add('hidden');
+  $('pvMsg').innerHTML = '';
+});
+$('cfgSave').addEventListener('click', saveConfig);
+
+// 远程访问时界面令牌只存在本浏览器；本机则由 bootstrap 从 config.json 读
+if (localStorage.getItem('ftr_token')) state.token = localStorage.getItem('ftr_token');
+applyLanguage(localStorage.getItem('ftr_lang') || 'zh');
+applyTheme(localStorage.getItem('ftr_theme') || 'dark');
+
+// 启动时从 config.json 恢复语言/主题（localStorage 只负责首屏不闪）
+async function bootstrap() {
+  try {
+    const cfg = await api('/api/config');
+    // 本机可直接读到 auth_token；远程访问时读不到，用设置页填的界面令牌
+    if (!state.token && cfg.auth_token) state.token = cfg.auth_token;
+    if (cfg.language) applyLanguage(cfg.language);
+    if (cfg.theme) applyTheme(cfg.theme);
+  } catch (e) { /* 鉴权或首次启动时忽略 */ }
+  await loadStatus();
+}
+
+bootstrap();
+
+// 概览页可见时每 5 秒刷新状态，保证「当日请求成功数」等指标准实时
+setInterval(() => {
+  if (!$('page-console').classList.contains('hidden')) loadStatus();
+}, 5000);

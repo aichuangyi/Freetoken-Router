@@ -1,0 +1,456 @@
+package main
+
+import (
+	"log"
+	"os"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const maxAttempts = 3
+
+// Candidate 一个候选目标（渠道 + 模型，key 在尝试时选定）
+type Candidate struct {
+	Channel    *Channel
+	Model      string
+	APIKey     string
+	KeyID      string
+	Key        string // "channel:model"，模型统计维度
+	Capability int
+	TTFT       float64 // ms，优先实测
+	TPS        float64
+	ErrRate    float64
+	Load       int64 // 累计请求数，同档位内用来摊平流量
+}
+
+// Router 持有配置、模型统计与 key 配额；配置支持热重载
+type Router struct {
+	mu       sync.RWMutex
+	cfg      *Config
+	stats    *StatsFile
+	quota    *Quota
+	cfgPath  string
+	cfgMtime time.Time
+	lastChk  int64 // atomic，热重载检查节流
+	dirty    atomic.Bool
+	keySeq   atomic.Uint64
+	stop     chan struct{}
+	closeOne sync.Once
+}
+
+func NewRouter(cfg *Config, stats *StatsFile, cfgPath string) *Router {
+	r := &Router{
+		cfg:     cfg,
+		stats:   stats,
+		quota:   newQuota(stats.Keys),
+		cfgPath: cfgPath,
+		stop:    make(chan struct{}),
+	}
+	if cfgPath != "" {
+		if fi, err := os.Stat(cfgPath); err == nil {
+			r.cfgMtime = fi.ModTime()
+		}
+	}
+	go r.saveLoop()
+	return r
+}
+
+// Config 返回当前配置快照指针（热重载会整体替换，调用方不要修改）
+func (r *Router) Config() *Config {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.cfg
+}
+
+// maybeReload 每秒最多检查一次 config.json 的 mtime，变了就整体替换
+func (r *Router) maybeReload() {
+	if r.cfgPath == "" {
+		return
+	}
+	now := time.Now().UnixMilli()
+	last := atomic.LoadInt64(&r.lastChk)
+	if now-last < 1000 {
+		return
+	}
+	if !atomic.CompareAndSwapInt64(&r.lastChk, last, now) {
+		return
+	}
+	fi, err := os.Stat(r.cfgPath)
+	if err != nil {
+		return
+	}
+	r.mu.RLock()
+	same := fi.ModTime().Equal(r.cfgMtime)
+	r.mu.RUnlock()
+	if same {
+		return
+	}
+	cfg, err := loadConfigFile(r.cfgPath)
+	if err != nil {
+		log.Printf("[config] 热重载失败，继续使用旧配置: %v", err)
+		return
+	}
+	r.mu.Lock()
+	r.cfg = cfg
+	r.cfgMtime = fi.ModTime()
+	r.mu.Unlock()
+	log.Printf("[config] 已热重载，渠道 %d 个", len(cfg.Channels))
+}
+
+// ReloadNow 立即重载配置（界面保存后调用，不走 mtime 节流）
+func (r *Router) ReloadNow() error {
+	if r.cfgPath == "" {
+		return nil
+	}
+	cfg, err := loadConfigFile(r.cfgPath)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(r.cfgPath)
+	var mt time.Time
+	if err == nil {
+		mt = fi.ModTime()
+	}
+	r.mu.Lock()
+	r.cfg = cfg
+	r.cfgMtime = mt
+	r.mu.Unlock()
+	return nil
+}
+
+// selectModel 按路由模式返回排好序的候选列表
+func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
+	now := time.Now().UnixMilli()
+	r.mu.RLock()
+	cfg := r.cfg
+	var all []Candidate
+	for ci := range cfg.Channels {
+		ch := &cfg.Channels[ci]
+		if !ch.Enabled {
+			continue
+		}
+		if !r.anyKeyAvailable(ch, now) {
+			continue
+		}
+		for _, m := range ch.Models {
+			st := r.stats.Models[ch.Name+":"+m]
+			if st != nil && st.CooldownUntil > now {
+				continue
+			}
+			all = append(all, r.buildCandidate(ch, m, st, cfg))
+		}
+	}
+	r.mu.RUnlock()
+
+	if len(all) == 0 {
+		return nil
+	}
+
+	switch mode {
+	case "auto-fast":
+		sortFast(all)
+	case "auto-balance":
+		if ClassifyRequest(req) >= 50 {
+			sortSmart(all)
+		} else {
+			// 简单请求：能力达标的模型里挑最快的
+			filtered := make([]Candidate, 0, len(all))
+			for _, c := range all {
+				if c.Capability >= 40 {
+					filtered = append(filtered, c)
+				}
+			}
+			if len(filtered) == 0 {
+				filtered = all
+			}
+			sortFast(filtered)
+			return filtered
+		}
+	default: // auto-smart 或未知别名
+		sortSmart(all)
+	}
+	return all
+}
+
+// directCandidates 指定具体模型名时，跨渠道找所有提供该模型的渠道
+func (r *Router) directCandidates(model string) []Candidate {
+	now := time.Now().UnixMilli()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cfg := r.cfg
+	var out []Candidate
+	for ci := range cfg.Channels {
+		ch := &cfg.Channels[ci]
+		if !ch.Enabled {
+			continue
+		}
+		found := false
+		for _, m := range ch.Models {
+			if m == model {
+				found = true
+				break
+			}
+		}
+		if !found || !r.anyKeyAvailable(ch, now) {
+			continue
+		}
+		st := r.stats.Models[ch.Name+":"+model]
+		if st != nil && st.CooldownUntil > now {
+			continue
+		}
+		out = append(out, r.buildCandidate(ch, model, st, cfg))
+	}
+	sortSmart(out)
+	return out
+}
+
+// buildCandidate 组装候选；调用方必须持有 r.mu 读锁
+func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *Config) Candidate {
+	capability := 50
+	tier := "medium"
+	if prof, ok := cfg.Profiles[model]; ok {
+		capability = prof.Capability
+		if prof.SpeedTier != "" {
+			tier = prof.SpeedTier
+		}
+	}
+
+	ttft := tierToTTFT(tier)
+	tps := tierToTPS(tier)
+	errRate := 0.0
+	load := int64(0)
+	if st != nil {
+		switch {
+		case st.StreamTTFT > 0:
+			ttft = st.StreamTTFT
+		case st.NonStreamTTFB > 0:
+			// 非流式只有首字节口径，加一点余量，避免系统性偏爱
+			ttft = st.NonStreamTTFB + 100
+		}
+		if st.TPSAvg > 0 {
+			tps = st.TPSAvg
+		}
+		if st.ReqTotal > 0 {
+			errRate = float64(st.ErrCount) / float64(st.ReqTotal)
+		}
+		load = st.ReqTotal
+	}
+
+	return Candidate{
+		Channel:    ch,
+		Model:      model,
+		Key:        ch.Name + ":" + model,
+		Capability: capability,
+		TTFT:       ttft,
+		TPS:        tps,
+		ErrRate:    errRate,
+		Load:       load,
+	}
+}
+
+// anyKeyAvailable 该渠道是否至少有一把 key 还有配额
+func (r *Router) anyKeyAvailable(ch *Channel, now int64) bool {
+	for _, k := range ch.Keys() {
+		if r.quota.Available(ch, keyIDFor(ch.Name, k), now) {
+			return true
+		}
+	}
+	return false
+}
+
+// pickKey 选一把当前可用的 key 并占用配额。
+// 起点按原子计数器轮转：否则永远第一把 key 被打满 → 429 → 冷却 → 又回到它，429 呈锯齿
+func (r *Router) pickKey(ch *Channel, now int64) (key, keyID string, ok bool) {
+	keys := ch.Keys()
+	if len(keys) == 0 {
+		return "", "", false
+	}
+	start := int(r.keySeq.Add(1) % uint64(len(keys)))
+	for i := 0; i < len(keys); i++ {
+		k := keys[(start+i)%len(keys)]
+		id := keyIDFor(ch.Name, k)
+		if r.quota.Reserve(ch, id, now) {
+			return k, id, true
+		}
+	}
+	return "", "", false
+}
+
+// sortSmart 能力优先，但按 4 分一档：同档内挑请求少的，避免头部渠道被瞬间打满
+func sortSmart(all []Candidate) {
+	sort.SliceStable(all, func(i, j int) bool {
+		ti, tj := all[i].Capability/4, all[j].Capability/4
+		if ti != tj {
+			return ti > tj
+		}
+		if all[i].Load != all[j].Load {
+			return all[i].Load < all[j].Load
+		}
+		if all[i].TTFT != all[j].TTFT {
+			return all[i].TTFT < all[j].TTFT
+		}
+		return all[i].ErrRate < all[j].ErrRate
+	})
+}
+
+// sortFast 速度优先，按 300ms 一档摊平
+func sortFast(all []Candidate) {
+	sort.SliceStable(all, func(i, j int) bool {
+		bi, bj := int(all[i].TTFT/300), int(all[j].TTFT/300)
+		if bi != bj {
+			return bi < bj
+		}
+		if all[i].Load != all[j].Load {
+			return all[i].Load < all[j].Load
+		}
+		return all[i].Capability > all[j].Capability
+	})
+}
+
+// reportSuccess 回填实测数据，重置连续失败与冷却
+func (r *Router) reportSuccess(modelKey string, stream bool, ttftMs, ttfbMs, tps float64, tokens int) {
+	const alpha = 0.2
+	r.mu.Lock()
+	st := r.stats.Models[modelKey]
+	if st == nil {
+		st = &ModelStats{}
+		r.stats.Models[modelKey] = st
+	}
+	if stream && ttftMs > 0 {
+		st.StreamTTFT = ema(st.StreamTTFT, ttftMs, alpha)
+	}
+	if !stream && ttfbMs > 0 {
+		st.NonStreamTTFB = ema(st.NonStreamTTFB, ttfbMs, alpha)
+	}
+	if tps > 0 {
+		st.TPSAvg = ema(st.TPSAvg, tps, alpha)
+	}
+	st.ReqCount++
+	st.ReqTotal++
+	st.TokenTotal += int64(tokens)
+	st.ConsecFails = 0
+	st.CooldownUntil = 0
+	st.LastUsedAt = time.Now().UnixMilli()
+
+	// 当日成功计数，跨日自动清零
+	today := time.Now().Format("2006-01-02")
+	if r.stats.Daily == nil {
+		r.stats.Daily = &DailyStat{}
+	}
+	if r.stats.Daily.Date != today {
+		r.stats.Daily.Date = today
+		r.stats.Daily.Success = 0
+	}
+	r.stats.Daily.Success++
+
+	r.mu.Unlock()
+	r.dirty.Store(true)
+}
+
+// reportFailure 连续失败 2 次开始冷却，之后指数退避，上限 5 分钟
+func (r *Router) reportFailure(modelKey string) {
+	r.mu.Lock()
+	st := r.stats.Models[modelKey]
+	if st == nil {
+		st = &ModelStats{}
+		r.stats.Models[modelKey] = st
+	}
+	st.ErrCount++
+	st.ReqTotal++
+	st.ConsecFails++
+	if st.ConsecFails >= 2 {
+		d := time.Duration(30*(1<<uint(min(st.ConsecFails-2, 4)))) * time.Second
+		if d > 5*time.Minute {
+			d = 5 * time.Minute
+		}
+		st.CooldownUntil = time.Now().Add(d).UnixMilli()
+	}
+	st.LastUsedAt = time.Now().UnixMilli()
+	r.mu.Unlock()
+	r.dirty.Store(true)
+}
+
+func ema(prev, next float64, alpha float64) float64 {
+	if prev <= 0 {
+		return next
+	}
+	return prev*(1-alpha) + next*alpha
+}
+
+// snapshot 深拷贝统计，避免保存时与请求路径并发读写
+func (r *Router) snapshot() *StatsFile {
+	out := &StatsFile{
+		Models: make(map[string]*ModelStats),
+		Keys:   r.quota.SnapshotKeys(),
+	}
+	r.mu.RLock()
+	for k, v := range r.stats.Models {
+		c := *v
+		out.Models[k] = &c
+	}
+	if r.stats.Daily != nil {
+		d := *r.stats.Daily
+		out.Daily = &d
+	}
+	r.mu.RUnlock()
+	return out
+}
+
+// saveLoop 每 3 秒检查一次 dirty，有变化才落盘（合并写，避免每请求全量写）
+func (r *Router) saveLoop() {
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-r.stop:
+			return
+		case <-t.C:
+			if r.dirty.CompareAndSwap(true, false) {
+				if err := saveStatsAtomic(r.snapshot()); err != nil {
+					log.Printf("[stats] 保存失败: %v", err)
+				}
+			}
+		}
+	}
+}
+
+// Close 停止后台保存并落盘最终状态
+func (r *Router) Close() {
+	r.closeOne.Do(func() {
+		close(r.stop)
+		_ = saveStatsAtomic(r.snapshot())
+	})
+}
+
+// tierToTTFT 依据 speed_tier 估算首 token 延迟（ms）
+func tierToTTFT(tier string) float64 {
+	switch tier {
+	case "ultra":
+		return 200
+	case "fast":
+		return 500
+	case "medium":
+		return 1200
+	case "slow":
+		return 3000
+	default:
+		return 1500
+	}
+}
+
+func tierToTPS(tier string) float64 {
+	switch tier {
+	case "ultra":
+		return 150
+	case "fast":
+		return 80
+	case "medium":
+		return 40
+	case "slow":
+		return 15
+	default:
+		return 50
+	}
+}

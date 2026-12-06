@@ -1,0 +1,20 @@
+# 构建产物
+*.exe
+FreeTokenRouter
+freetoken-router
+
+# 运行时数据（含用量与 key 指纹）
+stats.json
+stats.json.tmp
+stats.json.bad
+freetoken-router.log
+
+# 交付目录里的真实配置与运行数据（key 不进版本库）
+dist/config.json
+dist/stats.json
+dist/stats.json.tmp
+dist/stats.json.bad
+dist/freetoken-router.log
+
+# 本地真实配置
+config.local.json

@@ -1,0 +1,192 @@
+# FreeToken Router - 免费大模型聚合网关
+
+绿色版，单文件 exe，解压即用。双击 `FreeTokenRouter.exe` 打开**独立桌面窗口**（WebView2 内核，没有浏览器地址栏），本地起一个 OpenAI 兼容服务（默认 `127.0.0.1:34567`），把多个免费渠道的 key 聚合起来，按策略智能路由。
+
+## 目录结构
+
+| 路径 | 用途 |
+|---|---|
+| `dist/` | **最终交付版**：`FreeTokenRouter.exe` + `config.json` + `README.md`，整个文件夹拷走即可用 |
+| `*.go` / `go.mod` | 源码（Go 1.23；桌面窗口用纯 Go 的 WebView2 绑定，无 CGO） |
+| `config.json` | 配置模板（占位 key），编译时复制到 `dist/` |
+| `build.bat` | 编译脚本，输出到 `dist/FreeTokenRouter.exe` |
+| `docs/review/` | 历史审核记录（非运行所需） |
+| `*_test.go` | 单元测试与集成测试 |
+
+## 快速开始
+
+1. **编辑 `dist/config.json`**，填入 API Key（Google AI Studio、Groq、硅基流动等）
+2. **双击 `dist/FreeTokenRouter.exe`**，启动后打开独立桌面窗口（没有 exe 先运行根目录 `build.bat` 编译）
+3. 客户端（Cherry Studio、NextChat 等）base_url 改为 `http://127.0.0.1:34567/v1`
+
+`auth_token` 为空时客户端 API Key 随便填；设置后必须带 `Authorization: Bearer <auth_token>`。
+
+## 界面
+
+双击后打开独立桌面窗口（WebView2 内核），没有地址栏，任务栏显示 FreeToken Router。左侧五个页签：
+
+| 页签 | 作用 |
+|---|---|
+| Console | 总请求成功数、当日成功数、启用渠道数；顶部状态显示当前路由模式；已启用渠道按总请求数动态排名，两行显示模型数量、成功率、首 token、当日请求与占比（停用渠道不显示） |
+| Models | 模型能力分、速度档、实测 TTFT / TPS，以及 key 池用量 |
+| Chat | 选路由模式或具体模型直接发消息；显示实际路由到的渠道、耗时与响应，支持流式 |
+| Logs | 查看 `freetoken-router.log` 最近 300 行，可 2 秒自动刷新 |
+| Settings | 图形化增删渠道、填 key / 模型 / 配额；一键新增模型画像；选择界面语言（中/英）、主题（暗/亮）、默认路由模式；远程访问时填界面令牌（只存本浏览器）；保存后立即热重载（端口改动需重启） |
+
+窗口依赖系统 WebView2 运行时（Windows 10/11 一般随 Edge 自带）；运行时缺失时会自动回落到系统浏览器，功能不受影响。关闭窗口即退出程序。`config.json` 里 `"open_browser": false` 可改为无窗口后台运行。
+
+程序图标：深蓝渐变底 + 青绿渐变的「空心圆环 + 三条辐射辐条」枢纽图形（网关聚合多渠道的意象），已嵌入 exe，标题栏、任务栏和资源管理器都会显示。图标源文件在 `assets/icon.ico`（由 `assets/gen_icon.ps1` 绘制），嵌入资源由 `app.manifest` + `rsrc_windows_amd64.syso` 提供；改动图标后重新生成并构建：`rsrc -arch amd64 -manifest app.manifest -ico assets/icon.ico -o rsrc_windows_amd64.syso`，再 `go build`。
+
+exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写入同目录 `freetoken-router.log`。
+
+## 三种路由模式
+
+把客户端 `model` 字段填成别名即可：
+
+| model | 含义 | 行为 |
+|---|---|---|
+| `auto-smart` | 能力优先 | 按能力分排序，同档位内优先请求少的渠道，失败降级 |
+| `auto-balance` | 均衡 | 规则判断请求复杂度：简单走快模型，复杂走强模型 |
+| `auto-fast` | 速度优先 | 按实测 TTFT 排序，同档位内摊平流量，失败降级 |
+
+也可以把 `model` 填成 `auto`（或留空），就会按 Settings 里的「默认路由模式」（默认 `auto-smart`）处理；默认模式可在设置页改，改动会写入 `config.json` 的 `route_mode` 字段并即时生效。
+
+也可以直接填具体模型名（如 `gemini-2.0-flash`），网关会跨渠道找提供该模型的渠道并转发。
+
+## 失败与重试
+
+一次请求最多尝试 3 个候选，只有还没向客户端写过任何字节时才会切换：
+
+| 上游状态 | 处理 |
+|---|---|
+| 连接失败 / 408 / 425 / 429 / 5xx / 522 / 524 / 529 | 记为渠道故障，换下一个候选 |
+| 401 / 403 | 禁用该 key（`stats.json` 标记 `disabled`）；同渠道还有其它 key 就先换 key，否则换候选 |
+| 429 | 该 key 冷却 20 秒；同渠道还有其它 key 就先换 key，否则换候选 |
+| 400 / 404 / 422 等 | 请求自身问题，**原样回传**，不惩罚渠道 |
+| 200 但响应体是 `{"error":...}` | 未提交 header 前换下一个候选 |
+
+流式请求会先校验首帧再提交 header，所以"上游 200 但首帧报错"也能降级。一旦开始向客户端推流，中途断流无法换渠道，只能结束。
+
+## 配置说明
+
+```json
+{
+  "listen": "127.0.0.1",
+  "port": 34567,
+  "auth_token": "",
+  "channels": [
+    {
+      "name": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_keys": ["key1", "key2"],
+      "models": ["gemini-2.0-flash"],
+      "enabled": true,
+      "rpm": 15,
+      "rpd": 1500,
+      "tpm": 0
+    }
+  ],
+  "profiles": {
+    "gemini-2.0-flash": { "capability": 85, "speed_tier": "fast" }
+  }
+}
+```
+
+- **`listen` / `port`**：监听地址与端口。改成 `0.0.0.0` 可供局域网使用，此时**务必设置 `auth_token`**
+- **`auth_token`**：可选鉴权，留空则不校验
+- **`api_keys`**：key 池，免费额度按 key 计，多把 key 等于多份额度；也兼容旧的单个 `api_key`。支持 `${ENV_VAR}` 占位（如 `"${GEMINI_KEY}"`），避免把明文 key 写进配置文件
+- **`rpm` / `rpd` / `tpm`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道
+- **`capability`**：0-100 能力分；**`speed_tier`**：`ultra/fast/medium/slow`，仅作为无实测数据时的兜底
+
+能力分参考：
+
+| 档位 | 分数 | 代表模型 |
+|---|---|---|
+| 顶级 | 90-100 | DeepSeek-V3, GPT-4o, Claude 3.5 Sonnet |
+| 强 | 80-90 | Gemini 1.5 Pro, Llama 3.3 70B, Qwen 72B |
+| 中 | 70-80 | Gemini 2.0 Flash, Mixtral 8x7B |
+| 轻 | 60-70 | Llama 3.1 8B, Gemini 1.5 Flash |
+
+## 统计数据
+
+运行后生成 `stats.json`（原子写入：先写 `.tmp` 再 rename）：
+
+- 模型维度：流式 TTFT、非流式 TTFB、TPS、请求数、错误数、连续失败、冷却截止、累计 token
+- key 维度：当日请求数 / token 数、冷却、是否禁用（只存 key 的哈希，不存明文）
+- 延迟用滑动平均（α=0.2），越用越准
+- 连续失败 2 次开始冷却（30s 起指数退避，上限 5 分钟），成功即清零；冷却到期后的第一个请求相当于探针
+- token 优先取上游 `usage.completion_tokens`，缺失时按字符数估算（流式约 3 字符/token）
+
+## 热重载
+
+修改 `config.json` 后约 1 秒内自动生效（渠道、key、配额、能力分）。端口和监听地址改动需要重启。
+
+## 编译
+
+需要 Go 1.23+，双击 `build.bat`，或：
+
+```bash
+set CGO_ENABLED=0
+set GOOS=windows
+set GOARCH=amd64
+go mod download
+go build -ldflags "-s -w -H windowsgui" -o dist/FreeTokenRouter.exe .
+```
+
+产物单 exe（GUI 子系统，双击不弹控制台），输出到 `dist/`，与 `config.json` 一起就是最终交付文件夹。窗口依赖系统 WebView2 运行时，缺失时自动回落到浏览器。
+
+## 测试
+
+```bash
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+覆盖：429 降级重试、流式首帧报错重试、null 请求体拒绝、多模态 content 透传、4xx 不重试、auth_token 校验、RPD 配额用尽、冷却跳过、分类器与排序。
+
+### 端到端冒烟（无需真实 key）
+
+```bash
+go test -run TestSmoke -v
+```
+
+`smoke_test.go` 在进程内起一个 mock OpenAI 上游（强模型慢 250ms / 快模型 20ms，校验 Bearer key，支持流式），逐条驱动三种路由模式，断言每条请求实际由哪个模型服务：
+
+| 用例 | 期望 |
+|---|---|
+| `auto-smart` | dead 渠道连接失败后降级到 `strong-m` |
+| `auto-fast` | 选实测最快的 `fast-m` |
+| `auto-balance` 简单请求 | 选 `fast-m` |
+| `auto-balance` 复杂请求 | 选 `strong-m`（含降级） |
+| 流式请求 | 返回 200 且 body 是合法 SSE |
+| 指定模型名 | 直连该模型 |
+
+Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已构建的 exe 做黑盒验证，`python tools/smoke.py` 仍可用（会复制 exe 到临时目录并额外校验 `stats.json` 生成）。
+
+> 本机没装 gcc，`go test -race` 无法运行（-race 需要 cgo）；并发安全靠锁设计保证，有 gcc 的机器建议补跑一次。
+
+## 状态页
+
+浏览器打开 `http://127.0.0.1:34567/`（双击 exe 默认直接开桌面窗口）查看运行状态。
+
+接口鉴权：来自本机回环地址的 `/api/status`、`/api/config` 免鉴权；把 `listen` 改成 `0.0.0.0` 暴露到局域网后，这两个接口要求 `Authorization: Bearer <auth_token>`（其余 `/v1/*` 接口本来就是全程校验）。远程访问时在界面「设置 → 界面令牌」里填一次 `auth_token` 即可，令牌只存在本浏览器，不会写回 `config.json`。
+
+## 已知限制
+
+- 端口/监听地址改动需重启（渠道配置可热重载）
+- 流式一旦向客户端写出首帧，后续失败无法换渠道
+- 分类器目前是规则版，复杂但简短的请求可能判不准
+
+## 待迭代
+
+- [x] Web 管理界面（在线编辑 config、查看实时统计）
+- [ ] 启动时自动跑测试题给渠道打分
+- [ ] 分类器升级为小模型意图分类
+- [ ] 支持 `/v1/embeddings` 等端点
+- [ ] Linux / macOS 交叉编译
+- [ ] 非回环访问的管理接口改用一次性登录换会话 token，避免每次请求带明文 token
+- [ ] 401/403 时只惩罚对应 key，不连带惩罚整个模型
+- [ ] `/api/logs` 改为增量读取（目前整文件读入内存）
+- [ ] `Channel.weight` 字段落地（加权分配）或从模板移除
+- [ ] 配置一键导出/导入（目前只能改 `config.json` 或走界面保存）

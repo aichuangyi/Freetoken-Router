@@ -1,0 +1,348 @@
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed all:ui
+var uiFS embed.FS
+
+// handleRoot 根路径分发：界面页面、界面静态资源、文本状态页
+func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	switch {
+	case p == "/" || p == "/ui":
+		serveUIFile(w, r, "ui/index.html")
+	case strings.HasPrefix(p, "/ui/"):
+		serveUIFile(w, r, "ui/"+strings.TrimPrefix(p, "/ui/"))
+	case p == "/status":
+		s.handleStatus(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func serveUIFile(w http.ResponseWriter, r *http.Request, name string) {
+	if strings.Contains(name, "..") {
+		http.Error(w, "bad path", http.StatusBadRequest)
+		return
+	}
+	data, err := uiFS.ReadFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", uiMime(name))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+func uiMime(name string) string {
+	switch path.Ext(name) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".js":
+		return "application/javascript; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".ico":
+		return "image/x-icon"
+	}
+	return "application/octet-stream"
+}
+
+// ---------- /api/status（本机免鉴权，远程需 auth_token；供界面初始化） ----------
+
+func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
+	// 非本机来源必须带 auth_token：该接口会暴露渠道地址、模型与 key 指纹
+	if !isLoopback(r) && !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	s.router.maybeReload()
+	cfg := s.router.Config()
+	snap := s.router.snapshot()
+
+	type keyView struct {
+		ID        string `json:"id"`
+		Disabled  bool   `json:"disabled"`
+		DayReqs   int    `json:"day_reqs"`
+		DayTokens int    `json:"day_tokens"`
+		Cooldown  bool   `json:"cooldown"`
+	}
+	type channelView struct {
+		Name     string    `json:"name"`
+		BaseURL  string    `json:"base_url"`
+		Models   []string  `json:"models"`
+		Enabled  bool      `json:"enabled"`
+		Builtin  bool      `json:"builtin"`
+		KeyCount int       `json:"key_count"`
+		Keys     []keyView `json:"keys"`
+		Reqs     int64     `json:"reqs"`
+		Errs     int64     `json:"errs"`
+		Tokens   int64     `json:"tokens"`
+		TTFT     float64   `json:"ttft"`
+	}
+	type modelView struct {
+		Name       string  `json:"name"`
+		Capability int     `json:"capability"`
+		Tier       string  `json:"speed_tier"`
+		TTFT       float64 `json:"ttft"`
+		TTFB       float64 `json:"ttfb"`
+		TPS        float64 `json:"tps"`
+		Reqs       int64   `json:"reqs"`
+		Errs       int64   `json:"errs"`
+		Consec     int     `json:"consec"`
+		Cooldown   bool    `json:"cooldown"`
+	}
+
+	now := time.Now().UnixMilli()
+
+	// 按渠道聚合模型实测数据（总请求 / 错误 / token / 最快首 token）
+	type chAgg struct {
+		reqs, errs, tokens int64
+		ttft               float64
+	}
+	chAggs := map[string]*chAgg{}
+	for key, st := range snap.Models {
+		chName := key
+		if i := strings.IndexByte(key, ':'); i >= 0 {
+			chName = key[:i]
+		}
+		a := chAggs[chName]
+		if a == nil {
+			a = &chAgg{}
+			chAggs[chName] = a
+		}
+		a.reqs += st.ReqTotal
+		a.errs += st.ErrCount
+		a.tokens += st.TokenTotal
+		if st.StreamTTFT > 0 && (a.ttft == 0 || st.StreamTTFT < a.ttft) {
+			a.ttft = st.StreamTTFT
+		}
+	}
+
+	channels := make([]channelView, 0, len(cfg.Channels))
+	for _, ch := range cfg.Channels {
+		cv := channelView{Name: ch.Name, BaseURL: ch.BaseURL, Models: ch.Models, Enabled: ch.Enabled, Builtin: ch.Builtin, KeyCount: len(ch.Keys()), Keys: []keyView{}}
+		if a := chAggs[ch.Name]; a != nil {
+			cv.Reqs = a.reqs
+			cv.Errs = a.errs
+			cv.Tokens = a.tokens
+			cv.TTFT = a.ttft
+		}
+		for id, ks := range snap.Keys {
+			chName := strings.SplitN(id, "#", 2)[0]
+			if chName != ch.Name {
+				continue
+			}
+			cv.Keys = append(cv.Keys, keyView{
+				ID:        id,
+				Disabled:  ks.Disabled,
+				DayReqs:   ks.DayReqs,
+				DayTokens: ks.DayTokens,
+				Cooldown:  ks.CooldownUntil > now,
+			})
+		}
+		channels = append(channels, cv)
+	}
+
+	// 模型按名字聚合各渠道的实测数据
+	agg := map[string]*ModelStats{}
+	for key, st := range snap.Models {
+		modelName := key
+		if i := strings.LastIndex(key, ":"); i >= 0 {
+			modelName = key[i+1:]
+		}
+		a := agg[modelName]
+		if a == nil {
+			a = &ModelStats{}
+			agg[modelName] = a
+		}
+		a.ReqCount += st.ReqTotal
+		a.ErrCount += st.ErrCount
+		a.ConsecFails += st.ConsecFails
+		if a.StreamTTFT == 0 || (st.StreamTTFT > 0 && st.StreamTTFT < a.StreamTTFT) {
+			a.StreamTTFT = st.StreamTTFT
+		}
+		if a.NonStreamTTFB == 0 || (st.NonStreamTTFB > 0 && st.NonStreamTTFB < a.NonStreamTTFB) {
+			a.NonStreamTTFB = st.NonStreamTTFB
+		}
+		if a.TPSAvg == 0 || (st.TPSAvg > 0 && st.TPSAvg > a.TPSAvg) {
+			a.TPSAvg = st.TPSAvg
+		}
+		if st.CooldownUntil > a.CooldownUntil {
+			a.CooldownUntil = st.CooldownUntil
+		}
+	}
+
+	// 配置里出现的模型都要展示，即使还没有实测数据
+	nameSet := map[string]bool{}
+	for _, ch := range cfg.Channels {
+		for _, m := range ch.Models {
+			nameSet[m] = true
+		}
+	}
+	for name := range cfg.Profiles {
+		nameSet[name] = true
+	}
+	for name := range agg {
+		nameSet[name] = true
+	}
+
+	models := make([]modelView, 0, len(nameSet))
+	for name := range nameSet {
+		prof, ok := cfg.Profiles[name]
+		capability, tier := 50, "medium"
+		if ok {
+			capability, tier = prof.Capability, prof.SpeedTier
+		}
+		if tier == "" {
+			tier = "medium"
+		}
+		mv := modelView{Name: name, Capability: capability, Tier: tier}
+		if st := agg[name]; st != nil {
+			mv.TTFT = st.StreamTTFT
+			mv.TTFB = st.NonStreamTTFB
+			mv.TPS = st.TPSAvg
+			mv.Reqs = st.ReqTotal
+			mv.Errs = st.ErrCount
+			mv.Consec = st.ConsecFails
+			mv.Cooldown = st.CooldownUntil > now
+		}
+		models = append(models, mv)
+	}
+	sort.Slice(models, func(i, j int) bool { return models[i].Name < models[j].Name })
+
+	var daySuccess int64
+	today := time.Now().Format("2006-01-02")
+	if snap.Daily != nil && snap.Daily.Date == today {
+		daySuccess = snap.Daily.Success
+	}
+
+	resp := map[string]any{
+		"address":     cfg.Address(),
+		"auth":        cfg.AuthToken != "",
+		"route_mode":  cfg.RouteMode,
+		"version":     Version,
+		"day_success": daySuccess,
+		"channels":    channels,
+		"models":      models,
+	}
+	writeJSON(w, resp)
+}
+
+// ---------- /api/stats（需鉴权） ----------
+
+func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
+	if !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	writeJSON(w, s.router.snapshot())
+}
+
+// ---------- /api/logs（需鉴权） ----------
+
+func (s *Server) handleAPILogs(w http.ResponseWriter, r *http.Request) {
+	if !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	lines := 200
+	if v := r.URL.Query().Get("lines"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
+			lines = n
+		}
+	}
+	all := []string{}
+	if data, err := os.ReadFile(logFileName); err == nil {
+		all = strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
+		if len(all) > lines {
+			all = all[len(all)-lines:]
+		}
+	}
+	writeJSON(w, map[string]any{"lines": all})
+}
+
+// ---------- /api/config 读写（写需鉴权） ----------
+
+func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		// 配置里含明文 key 与 auth_token：非本机来源必须带鉴权
+		if !isLoopback(r) && !s.adminAuthorized(r) {
+			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
+		s.router.maybeReload()
+		writeJSON(w, s.router.Config())
+	case http.MethodPost:
+		if !s.adminAuthorized(r) {
+			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
+		var cfg Config
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1)).Decode(&cfg); err != nil {
+			writeErrJSON(w, http.StatusBadRequest, "invalid config: "+err.Error())
+			return
+		}
+		if cfg.Port <= 0 || cfg.Port > 65535 {
+			writeErrJSON(w, http.StatusBadRequest, "port must be 1-65535")
+			return
+		}
+		if cfg.Language != "en" {
+			cfg.Language = "zh"
+		}
+		if cfg.Theme != "light" {
+			cfg.Theme = "dark"
+		}
+		switch cfg.RouteMode {
+		case "auto-smart", "auto-balance", "auto-fast":
+		default:
+			cfg.RouteMode = "auto-smart"
+		}
+		for i := range cfg.Channels {
+			ch := &cfg.Channels[i]
+			if ch.BaseURL == "" {
+				writeErrJSON(w, http.StatusBadRequest, "channel "+ch.Name+" needs base_url")
+				return
+			}
+		}
+		data, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			writeErrJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := os.WriteFile(configPath(), data, 0644); err != nil {
+			writeErrJSON(w, http.StatusInternalServerError, "write config failed: "+err.Error())
+			return
+		}
+		if err := s.router.ReloadNow(); err != nil {
+			writeErrJSON(w, http.StatusInternalServerError, "reload failed: "+err.Error())
+			return
+		}
+		writeJSON(w, map[string]string{"status": "saved"})
+	default:
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}

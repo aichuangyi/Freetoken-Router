@@ -1,0 +1,168 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// ---------- 配置 ----------
+
+type Config struct {
+	Listen      string                  `json:"listen,omitempty"`       // 监听地址，默认 127.0.0.1
+	Port        int                     `json:"port"`                   // 端口，默认 34567
+	AuthToken   string                  `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
+	AdminToken  string                  `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
+	OpenBrowser *bool                   `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
+	Language    string                  `json:"language,omitempty"`     // zh / en
+	Theme       string                  `json:"theme,omitempty"`        // dark / light
+	RouteMode   string                  `json:"route_mode,omitempty"`   // auto-smart / auto-balance / auto-fast
+	Channels    []Channel               `json:"channels"`
+	Profiles    map[string]ModelProfile `json:"profiles"`
+}
+
+func (c *Config) Address() string {
+	host := strings.TrimSpace(c.Listen)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := c.Port
+	if port == 0 {
+		port = 34567
+	}
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// Channel 一个上游 OpenAI 兼容渠道
+type Channel struct {
+	Name    string   `json:"name"`
+	BaseURL string   `json:"base_url"`
+	APIKey  string   `json:"api_key,omitempty"`  // 单 key（兼容旧配置）
+	APIKeys []string `json:"api_keys,omitempty"` // key 池，免费额度按 key 计
+	Models  []string `json:"models"`
+	Enabled bool     `json:"enabled"`
+	Builtin bool     `json:"builtin,omitempty"` // 内置厂商：界面可停用、可改 key，但不允许删除
+	Weight  int      `json:"weight,omitempty"`
+	RPM     int      `json:"rpm,omitempty"` // 每分钟请求上限，0 = 不限
+	RPD     int      `json:"rpd,omitempty"` // 每 key 每天请求上限，0 = 不限
+	TPM     int      `json:"tpm,omitempty"` // 每分钟 token 上限，0 = 不限
+}
+
+// Keys 返回去重后的可用 key 列表（api_keys 优先，兼容单个 api_key）
+func (c *Channel) Keys() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(k string) {
+		k = strings.TrimSpace(k)
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	for _, k := range c.APIKeys {
+		add(k)
+	}
+	add(c.APIKey)
+	return out
+}
+
+// ModelProfile 模型能力画像（静态配置部分）
+type ModelProfile struct {
+	Capability int    `json:"capability"`           // 0-100 能力分
+	SpeedTier  string `json:"speed_tier,omitempty"` // ultra/fast/medium/slow，无实测数据时兜底
+}
+
+// ---------- 统计（自动维护） ----------
+
+// ModelStats 模型实测数据，按 channel:model 维度
+type ModelStats struct {
+	StreamTTFT    float64 `json:"stream_ttft_ms"`    // 流式首 token 延迟
+	NonStreamTTFB float64 `json:"nonstream_ttfb_ms"` // 非流式首字节延迟（口径不同，分开存）
+	TPSAvg        float64 `json:"tps_avg"`
+	ReqCount      int64   `json:"req_count"`
+	ReqTotal      int64   `json:"req_total"` // 尝试总数（成功+失败），成功率与负载的统一分母
+	ErrCount      int64   `json:"err_count"`
+	ConsecFails   int     `json:"consec_fails"`
+	CooldownUntil int64   `json:"cooldown_until"`
+	LastUsedAt    int64   `json:"last_used_at"`
+	TokenTotal    int64   `json:"token_total"`
+}
+
+// KeyStats 单把 key 的配额与健康状态
+type KeyStats struct {
+	Day           string `json:"day"` // 本地日期，用于每日重置
+	DayReqs       int    `json:"day_reqs"`
+	DayTokens     int    `json:"day_tokens"`
+	CooldownUntil int64  `json:"cooldown_until"`
+	Disabled      bool   `json:"disabled"` // 401/403 后禁用
+}
+
+// DailyStat 当日成功请求计数，跨日自动清零
+type DailyStat struct {
+	Date    string `json:"date"`
+	Success int64  `json:"success"`
+}
+
+// StatsFile stats.json 的结构；Models 由 Router 加锁管理，Keys 由 Quota 加锁管理
+type StatsFile struct {
+	Models map[string]*ModelStats `json:"models"`
+	Keys   map[string]*KeyStats   `json:"keys"`
+	Daily  *DailyStat             `json:"daily,omitempty"`
+}
+
+// ---------- OpenAI 请求/响应 ----------
+
+// ChatMessage Content 用 RawMessage，字符串与多模态 parts 数组都能透传
+type ChatMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+// TextContent 把 content 归一化成纯文本，供分类器使用
+func (m ChatMessage) TextContent() string {
+	if len(m.Content) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(m.Content, &s); err == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(m.Content, &parts); err == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			switch p.Type {
+			case "text", "input_text", "output_text":
+				b.WriteString(p.Text)
+				b.WriteByte('\n')
+			case "image_url", "image", "input_image":
+				b.WriteString("[图片]\n")
+			}
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// ChatRequest OpenAI 兼容请求体（只解析路由需要的字段，其余原样透传）
+type ChatRequest struct {
+	Model    string        `json:"model"`
+	Messages []ChatMessage `json:"messages"`
+	Stream   bool          `json:"stream,omitempty"`
+}
+
+// ModelInfo /v1/models 响应项
+type ModelInfo struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	OwnedBy string `json:"owned_by"`
+}
+
+type ModelsResponse struct {
+	Object string      `json:"object"`
+	Data   []ModelInfo `json:"data"`
+}
