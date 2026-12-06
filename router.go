@@ -337,17 +337,31 @@ func (r *Router) reportSuccess(modelKey string, stream bool, ttftMs, ttfbMs, tps
 	st.CooldownUntil = 0
 	st.LastUsedAt = time.Now().UnixMilli()
 
-	// 当日成功计数，跨日自动清零
-	today := time.Now().Format("2006-01-02")
+	r.mu.Unlock()
+	r.dirty.Store(true)
+}
+
+// countClient 按「客户端请求」记账：一次请求的成功/失败只算一次，与上游尝试次数无关
+func (r *Router) countClient(ok bool) {
+	r.mu.Lock()
 	if r.stats.Daily == nil {
 		r.stats.Daily = &DailyStat{}
 	}
+	today := time.Now().Format("2006-01-02")
 	if r.stats.Daily.Date != today {
+		// 跨日清零
 		r.stats.Daily.Date = today
 		r.stats.Daily.Success = 0
+		r.stats.Daily.Fail = 0
 	}
-	r.stats.Daily.Success++
-
+	r.stats.Totals.Reqs++
+	if ok {
+		r.stats.Totals.OK++
+		r.stats.Daily.Success++
+	} else {
+		r.stats.Totals.Fail++
+		r.stats.Daily.Fail++
+	}
 	r.mu.Unlock()
 	r.dirty.Store(true)
 }
@@ -397,6 +411,7 @@ func (r *Router) snapshot() *StatsFile {
 		d := *r.stats.Daily
 		out.Daily = &d
 	}
+	out.Totals = r.stats.Totals
 	if r.stats.Probe != nil {
 		p := *r.stats.Probe
 		p.Items = append([]ProbeItem(nil), r.stats.Probe.Items...)

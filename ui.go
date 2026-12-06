@@ -242,10 +242,12 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].Name < models[j].Name })
 
-	var daySuccess int64
+	// 客户端请求口径：当日成功/失败 + 全时段累计（与上游尝试次数无关）
+	var daySuccess, dayFail int64
 	today := time.Now().Format("2006-01-02")
 	if snap.Daily != nil && snap.Daily.Date == today {
 		daySuccess = snap.Daily.Success
+		dayFail = snap.Daily.Fail
 	}
 
 	resp := map[string]any{
@@ -254,6 +256,10 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		"route_mode":      cfg.RouteMode,
 		"version":         Version,
 		"day_success":     daySuccess,
+		"day_fail":        dayFail,
+		"total_reqs":      snap.Totals.Reqs,
+		"total_ok":        snap.Totals.OK,
+		"total_fail":      snap.Totals.Fail,
 		"quota_reset_sec": untilUTCReset(time.Now()),
 		"channels":        channels,
 		"models":          models,

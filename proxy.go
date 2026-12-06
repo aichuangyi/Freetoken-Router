@@ -44,6 +44,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authorized(r) {
+		s.router.countClient(false)
 		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
 		return
 	}
@@ -51,10 +52,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
+		s.router.countClient(false)
 		writeErrJSON(w, http.StatusBadRequest, "read body failed")
 		return
 	}
 	if int64(len(raw)) > maxBodyBytes {
+		s.router.countClient(false)
 		writeErrJSON(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return
 	}
@@ -62,12 +65,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// 必须是 JSON 对象：null/数组/空串一律拒绝，避免 map 为 nil 时 panic
 	body := bytes.TrimSpace(raw)
 	if len(body) == 0 || body[0] != '{' {
+		s.router.countClient(false)
 		writeErrJSON(w, http.StatusBadRequest, "request body must be a JSON object")
 		return
 	}
 
 	var chatReq ChatRequest
 	if err := json.Unmarshal(body, &chatReq); err != nil {
+		s.router.countClient(false)
 		writeErrJSON(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
@@ -97,11 +102,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if enabled == 0 {
+				s.router.countClient(false)
 				writeErrJSON(w, http.StatusServiceUnavailable, "no provider enabled yet: open the Models page, fill in an API key and add at least one model")
 			} else {
+				s.router.countClient(false)
 				writeErrJSON(w, http.StatusServiceUnavailable, "no available channel/model (all in cooldown or quota exhausted)")
 			}
 		} else {
+			s.router.countClient(false)
 			writeErrJSON(w, http.StatusNotFound, fmt.Sprintf("model %q is not available", chatReq.Model))
 		}
 		return
@@ -218,6 +226,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 
 			cancel()
 			if !rr.committed {
+				s.router.countClient(false)
 				writeErrJSON(w, http.StatusBadGateway, "empty upstream response")
 				return
 			}
@@ -225,6 +234,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			if rr.tokens > 0 {
 				s.router.quota.AddTokens(cand.Channel, cand.Model, cand.KeyID, rr.tokens)
 			}
+			s.router.countClient(true)
 			return
 		}
 	}
@@ -233,6 +243,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 	if lastErr != "" {
 		msg += ": " + lastErr
 	}
+	s.router.countClient(false)
 	writeErrJSON(w, http.StatusServiceUnavailable, msg)
 }
 

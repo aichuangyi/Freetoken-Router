@@ -135,10 +135,18 @@ type KeyStats struct {
 	Disabled      bool   `json:"disabled"` // 401/403 后禁用
 }
 
-// DailyStat 当日成功请求计数，跨日自动清零
+// DailyStat 当日计数；口径是「客户端请求」——一次请求只算一次，与上游尝试次数无关
 type DailyStat struct {
 	Date    string `json:"date"`
-	Success int64  `json:"success"`
+	Success int64  `json:"success"` // 客户端拿到完整成功的请求数
+	Fail    int64  `json:"fail"`    // 网关回给客户端的错误请求数（冷却拒绝、上游全失败等）
+}
+
+// ClientTotals 全时段客户端请求计数（不清零）
+type ClientTotals struct {
+	Reqs int64 `json:"reqs"`
+	OK   int64 `json:"ok"`
+	Fail int64 `json:"fail"`
 }
 
 // StatsFile stats.json 的结构；Models 由 Router 加锁管理，Keys 由 Quota 加锁管理
@@ -146,6 +154,7 @@ type StatsFile struct {
 	Models map[string]*ModelStats `json:"models"`
 	Keys   map[string]*KeyStats   `json:"keys"`
 	Daily  *DailyStat             `json:"daily,omitempty"`
+	Totals ClientTotals           `json:"totals"`
 	Probe  *ProbeReport           `json:"probe,omitempty"` // 最近一次体检结果，只由 probe.go 整份替换
 }
 

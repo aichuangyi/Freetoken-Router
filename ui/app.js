@@ -38,8 +38,9 @@ const I18N = {
     'route.desc.smart': '按能力分从高到低排序，同档位内摊平流量，失败自动降级',
     'route.desc.balance': '自动判断请求复杂度：简单请求走快模型，复杂请求走强模型',
     'route.desc.fast': '按实测首 token 延迟从低到高排序，同档位内摊平',
-    'stat.requests': '总请求成功数', 'stat.requestsHint': '全部模型累计',
-    'stat.daySuccess': '当日请求成功数', 'stat.daySuccessHint': '今日累计',
+    'stat.requests': '总请求', 'stat.requestsHint': '累计（含失败）',
+    'stat.daySuccess': '当日请求', 'stat.daySuccessHint': '今日累计（含失败）',
+    'stat.okFail': '成功 {ok} · 失败 {fail}',
   'stat.channels': '服务商', 'stat.channelsHint': '启用 / 总数',
     'models.sub': '模型画像与实测数据；能力分和速度档可在设置里修改。',
     'models.keys': 'Key 池',
@@ -58,8 +59,8 @@ const I18N = {
     'channel.empty': '还没有配置服务商，去「模型」页添加',
     'channel.noEnabled': '没有已启用的服务商（去「模型」页启用）',
     'channel.modelsOnly': '{n} 个模型', 'channel.shareShort': '{p}% 份额',
-    'channel.total': '总请求',
-    'channel.success': '成功率 {p}',
+    'channel.total': '次上游尝试',
+    'channel.success': '上游成功率 {p}',
     'channel.ttft': '首token {ms}',
     'channel.tokens': '共 {n} tokens',
   'chat.sub': '直接发一条消息，看它实际路由到哪个服务商。',
@@ -153,8 +154,9 @@ const I18N = {
     'route.desc.smart': 'Sorted by capability, spreading load within each tier, fail over on errors',
     'route.desc.balance': 'Classifies prompt complexity: fast models for simple requests, strong models for complex ones',
     'route.desc.fast': 'Sorted by measured time-to-first-token, spreading load within each tier',
-    'stat.requests': 'Successful requests', 'stat.requestsHint': 'Across all models',
-    'stat.daySuccess': 'Successful today', 'stat.daySuccessHint': 'today',
+    'stat.requests': 'Total requests', 'stat.requestsHint': 'all time, incl. failures',
+    'stat.daySuccess': 'Requests today', 'stat.daySuccessHint': 'today, incl. failures',
+    'stat.okFail': '{ok} ok · {fail} failed',
   'stat.channels': 'Providers', 'stat.channelsHint': 'Enabled / total',
     'models.sub': 'Model profiles and measurements; edit capability and speed tier in Settings.',
     'models.keys': 'Key pools',
@@ -173,8 +175,8 @@ const I18N = {
     'channel.modelsOnly': '{n} models',
     'channel.empty': 'No providers yet — add one in Models',
     'channel.noEnabled': 'No enabled providers (enable one in Models)',
-    'channel.total': 'total requests',
-    'channel.success': '{p} success',
+    'channel.total': 'upstream tries',
+    'channel.success': '{p} upstream ok',
     'channel.ttft': 'TTFT {ms}',
     'channel.tokens': '{n} tokens',
     'channel.shareShort': '{p}% share',
@@ -355,14 +357,13 @@ function renderStatus(s) {
   const models = s.models || [];
   const channels = s.channels || [];
   const enabled = channels.filter((c) => c.enabled).length;
-  const totalReqs = models.reduce((a, m) => a + (m.reqs || 0), 0);
 
   $('footEndpoint').textContent = s.address;
   $('verText').textContent = 'v' + (s.version || '');
 
   $('statCards').innerHTML = [
-    [t('stat.requests'), String(totalReqs), t('stat.requestsHint')],
-    [t('stat.daySuccess'), String(s.day_success || 0), t('stat.daySuccessHint')],
+    [t('stat.requests'), String(s.total_reqs || 0), t('stat.okFail', { ok: s.total_ok || 0, fail: s.total_fail || 0 })],
+    [t('stat.daySuccess'), String((s.day_success || 0) + (s.day_fail || 0)), t('stat.okFail', { ok: s.day_success || 0, fail: s.day_fail || 0 })],
     [t('stat.channels'), `${enabled}/${channels.length}`, t('stat.channelsHint')],
   ].map(([k, v, hint], i) => `
     <div class="card">
