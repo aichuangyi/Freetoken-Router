@@ -187,9 +187,10 @@ go build -ldflags "-s -w -H windowsgui" -o dist/FreeTokenRouter.exe .
 gofmt -l .
 go vet ./...
 go test ./...
+go test -race ./...   # 需要 cgo，见下方「竞态检测」
 ```
 
-覆盖：429 降级重试、流式首帧报错重试、null 请求体拒绝、多模态 content 透传、4xx 不重试、auth_token 校验、RPD 配额用尽、冷却跳过、分类器与排序。
+覆盖：429 降级重试、流式首帧报错重试、null 请求体拒绝、多模态 content 透传、4xx 不重试、auth_token 校验、RPD 配额用尽、冷却跳过、分类器与排序、两级额度（key 级 / key+model 级）隔离与并发压测。
 
 ### 端到端冒烟（无需真实 key）
 
@@ -210,7 +211,18 @@ go test -run TestSmoke -v
 
 Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已构建的 exe 做黑盒验证，`python tools/smoke.py` 仍可用（会复制 exe 到临时目录并额外校验 `stats.json` 生成）。
 
-> 本机没装 gcc，`go test -race` 无法运行（-race 需要 cgo）；并发安全靠锁设计保证，有 gcc 的机器建议补跑一次。
+### 竞态检测（-race）
+
+`-race` 需要 cgo，Windows 上要一个 gcc 兼容的 C 编译器。本机无 gcc 时可用 llvm-mingw 的 `clang`（解包后无需安装）：
+
+```powershell
+$env:PATH = "<llvm-mingw>\bin;$env:PATH"
+$env:CGO_ENABLED = "1"
+$env:CC = "<llvm-mingw>\bin\clang.exe"
+go test -race -count=1 ./...
+```
+
+`concurrency_test.go` 会起 100 个 goroutine 同抢一个模型的额度，既查数据竞争，也断言计数精确对上（请求数与 token 数不能丢、不能重复记）。
 
 ## 状态页
 
@@ -241,4 +253,4 @@ Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已�
 - [x] 「配额粒度」v0.5：支持 `model_quotas` 按 `channel:model` 单独限额，并补 `tpd` 每日 token 上限（日窗口按 UTC 零点重置）
 - [ ] 设置页增加 `admin_token` 输入框（当前只能手改 `config.json`）
 - [ ] `weight` 加权分配落地，或从模板和界面里移除
-- [ ] `go test -race` 与 100 goroutine 同别名压测（本机无 gcc，需 CI 或装 mingw-w64）
+- [x] `go test -race` 与 100 goroutine 同别名压测（用 llvm-mingw 的 clang 补跑，全绿）
