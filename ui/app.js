@@ -25,7 +25,7 @@ const I18N = {
     'page.console': '概览', 'page.models': '模型', 'page.chat': '对话', 'page.logs': '日志', 'page.settings': '设置',
     'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要界面令牌',
     'token.placeholder': '访问令牌（设了 auth_token 时必填）',
-    'foot.endpoint': '端点',
+    'foot.endpoint': '调用地址',
     'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
   'console.channels': '服务商', 'console.routing': '路由',
     'console.routeLabel': '路由模式：',
@@ -306,6 +306,11 @@ function applyLanguage(next) {
   document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
     el.placeholder = t(el.dataset.i18nPh);
   });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    const text = t(el.dataset.i18nTitle);
+    el.title = text;
+    el.setAttribute('aria-label', text);
+  });
 
   const active = document.querySelector('.nav.active');
   if (active) $('pageTitle').textContent = t('page.' + active.dataset.page);
@@ -321,6 +326,12 @@ function applyTheme(next) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem('ftr_theme', theme);
   $('cfgTheme').value = theme;
+  // 快捷切主题按钮的选中态与当前主题保持一致
+  document.querySelectorAll('[data-theme-set]').forEach((b) => {
+    const on = b.dataset.themeSet === theme;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 /* ---------------- 页面切换 ---------------- */
@@ -1094,6 +1105,9 @@ $('logsAuto').addEventListener('change', toggleLogsAuto);
 
 $('cfgLanguage').addEventListener('change', () => applyLanguage($('cfgLanguage').value));
 $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
+document.querySelectorAll('[data-theme-set]').forEach((b) => {
+  b.addEventListener('click', () => applyTheme(b.dataset.themeSet));
+});
 $('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
 $('cfgListen').addEventListener('input', renderClientEntry);
 $('cfgPort').addEventListener('input', renderClientEntry);

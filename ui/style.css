@@ -117,6 +117,17 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .kv { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
 .kv b { color: var(--text); font-weight: 500; word-break: break-all; }
 .ver { font-size: 11px; color: var(--muted); }
+.ver-row { display: flex; align-items: center; gap: 6px; }
+.theme-quick { margin-left: auto; display: flex; gap: 2px; }
+.tq {
+  width: 20px; height: 20px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; cursor: pointer;
+  color: var(--muted); background: transparent;
+  border: 1px solid transparent; border-radius: 6px;
+}
+.tq:hover { color: var(--text); background: var(--hover); }
+.tq.active { color: var(--accent); background: var(--nav-active); border-color: var(--nav-active-line); }
 
 /* ---------- 主区 ---------- */
 
@@ -520,6 +531,8 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 /* 2) ≤620px：侧边栏也让出宽度（标签仍可见，不隐藏 Endpoint），内边距再压一档 */
 @media (max-width: 620px) {
   .sidebar { width: 132px; flex: 0 0 132px; padding: 12px 8px; }
+  /* 品牌名 132px 放不下一行时折行：「Router」原来会溢出侧栏 36px */
+  .brand { flex-wrap: wrap; gap: 6px; padding: 6px 8px 18px; font-size: 13px; line-height: 1.35; }
   .kv { flex-direction: column; gap: 2px; margin-bottom: 6px; }
   .side-foot { padding: 10px; }
   .content { padding: 10px; }
