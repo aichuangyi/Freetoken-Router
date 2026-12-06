@@ -51,7 +51,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 也可以把 `model` 填成 `auto`（或留空），就会按 Settings 里的「默认路由模式」（默认 `auto-smart`）处理；默认模式可在设置页改，改动会写入 `config.json` 的 `route_mode` 字段并即时生效。
 
-也可以直接填具体模型名（如 `gemini-2.0-flash`），网关会跨渠道找提供该模型的渠道并转发。
+也可以直接填具体模型名（如 `gemini-2.5-flash`），网关会跨渠道找提供该模型的渠道并转发。
 
 ## 失败与重试
 
@@ -79,7 +79,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
       "name": "gemini",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "api_keys": ["key1", "key2"],
-      "models": ["gemini-2.0-flash"],
+      "models": ["gemini-2.5-flash"],
       "enabled": true,
       "rpm": 15,
       "rpd": 1500,
@@ -87,7 +87,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
     }
   ],
   "profiles": {
-    "gemini-2.0-flash": { "capability": 85, "speed_tier": "fast" }
+    "gemini-2.5-flash": { "capability": 85, "speed_tier": "fast" }
   }
 }
 ```
@@ -99,14 +99,29 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 - **`rpm` / `rpd` / `tpm`**：每把 key 的每分钟请求数 / 每天请求数 / 每分钟 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽自动换 key、换渠道
 - **`capability`**：0-100 能力分；**`speed_tier`**：`ultra/fast/medium/slow`，仅作为无实测数据时的兜底
 
+### 内置服务商（模板自带，界面上不可删除）
+
+| 名称 | Base URL | 备注 |
+|---|---|---|
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | 预置模型，填 key 即可启用 |
+| `groq` | `https://api.groq.com/openai/v1` | 预置模型，填 key 即可启用 |
+| `siliconflow` | `https://api.siliconflow.cn/v1` | 预置模型，填 key 即可启用 |
+| `openrouter` | `https://openrouter.ai/api/v1` | 需自己填模型名 |
+| `sensenova`（商汤） | `https://token.sensenova.cn/v1` | 需自己填模型名 |
+| `agnes` | `https://api.agnes-ai.cn/v1` | 需自己填模型名 |
+| `tokenrouter` | `https://api.tokenrouter.com/v1` | 需自己填模型名 |
+| `qiniu`（七牛云） | `https://api.qnaigc.com/v1` | 需自己填模型名 |
+
+模板里后 5 个服务商的 `api_keys` 与 `models` 故意留空（空 key 或空模型的服务商会自动停用，不会造成"看着在线、一发就失败"）。填法：打开「模型」页 → 左侧选中服务商 → 右侧填 `API Keys` → 在「模型」区点「+ 添加模型」填模型名 → 「保存并热重载」。要加清单外的服务商，点右上角「+ 添加自定义服务商」。
+
 能力分参考：
 
 | 档位 | 分数 | 代表模型 |
 |---|---|---|
 | 顶级 | 90-100 | DeepSeek-V3, GPT-4o, Claude 3.5 Sonnet |
-| 强 | 80-90 | Gemini 1.5 Pro, Llama 3.3 70B, Qwen 72B |
-| 中 | 70-80 | Gemini 2.0 Flash, Mixtral 8x7B |
-| 轻 | 60-70 | Llama 3.1 8B, Gemini 1.5 Flash |
+| 强 | 80-90 | Gemini 2.5 Pro, Llama 3.3 70B, Qwen 72B |
+| 中 | 70-80 | Gemini 2.5 Flash, GPT-OSS 120B |
+| 轻 | 60-70 | Llama 3.1 8B, Qwen2.5 7B |
 
 ## 统计数据
 

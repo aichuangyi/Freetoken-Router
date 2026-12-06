@@ -10,36 +10,70 @@
     {
       "name": "gemini",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-      "api_keys": ["你的_Google_AI_Studio_Key"],
-      "models": ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"],
-      "enabled": true,
+      "api_keys": [],
+      "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+      "enabled": false,
       "rpm": 15,
       "rpd": 1500
     },
     {
       "name": "groq",
       "base_url": "https://api.groq.com/openai/v1",
-      "api_keys": ["你的_Groq_Key"],
-      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
-      "enabled": true,
+      "api_keys": [],
+      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b"],
+      "enabled": false,
       "rpm": 30,
       "rpd": 14400
     },
     {
       "name": "siliconflow",
       "base_url": "https://api.siliconflow.cn/v1",
-      "api_keys": ["你的_硅基流动_Key"],
+      "api_keys": [],
       "models": ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"],
-      "enabled": true
+      "enabled": false
+    },
+    {
+      "name": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "api_keys": [],
+      "models": [],
+      "enabled": false
+    },
+    {
+      "name": "sensenova",
+      "base_url": "https://token.sensenova.cn/v1",
+      "api_keys": [],
+      "models": [],
+      "enabled": false
+    },
+    {
+      "name": "agnes",
+      "base_url": "https://api.agnes-ai.cn/v1",
+      "api_keys": [],
+      "models": [],
+      "enabled": false
+    },
+    {
+      "name": "tokenrouter",
+      "base_url": "https://api.tokenrouter.com/v1",
+      "api_keys": [],
+      "models": [],
+      "enabled": false
+    },
+    {
+      "name": "qiniu",
+      "base_url": "https://api.qnaigc.com/v1",
+      "api_keys": [],
+      "models": [],
+      "enabled": false
     }
   ],
   "profiles": {
-    "gemini-2.0-flash":           { "capability": 85, "speed_tier": "fast" },
-    "gemini-1.5-flash":           { "capability": 75, "speed_tier": "fast" },
-    "gemini-1.5-pro":             { "capability": 92, "speed_tier": "medium" },
+    "gemini-2.5-flash":           { "capability": 85, "speed_tier": "fast" },
+    "gemini-2.5-pro":             { "capability": 92, "speed_tier": "medium" },
     "llama-3.3-70b-versatile":    { "capability": 88, "speed_tier": "ultra" },
     "llama-3.1-8b-instant":       { "capability": 68, "speed_tier": "ultra" },
-    "mixtral-8x7b-32768":         { "capability": 72, "speed_tier": "fast" },
+    "openai/gpt-oss-120b":        { "capability": 82, "speed_tier": "fast" },
     "deepseek-ai/DeepSeek-V3":    { "capability": 94, "speed_tier": "medium" },
     "Qwen/Qwen2.5-72B-Instruct":  { "capability": 86, "speed_tier": "medium" }
   }

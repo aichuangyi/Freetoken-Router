@@ -87,7 +87,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(cands) == 0 {
 		if isAlias {
-			writeErrJSON(w, http.StatusServiceUnavailable, "no available channel/model (all in cooldown or quota exhausted)")
+			// 区分「一个服务商都没启用」和「都进入冷却/配额用尽」，否则首启动的提示会误导
+			enabled := 0
+			if cfg := s.router.Config(); cfg != nil {
+				for _, ch := range cfg.Channels {
+					if ch.Enabled {
+						enabled++
+					}
+				}
+			}
+			if enabled == 0 {
+				writeErrJSON(w, http.StatusServiceUnavailable, "no provider enabled yet: open the Models page, fill in an API key and add at least one model")
+			} else {
+				writeErrJSON(w, http.StatusServiceUnavailable, "no available channel/model (all in cooldown or quota exhausted)")
+			}
 		} else {
 			writeErrJSON(w, http.StatusNotFound, fmt.Sprintf("model %q is not available", chatReq.Model))
 		}
