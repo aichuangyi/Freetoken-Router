@@ -350,3 +350,56 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   padding: 14px;
   margin-bottom: 22px;
 }
+
+/* ---- 模型页：左边服务商列表，右边详情 ---- */
+.split { display: grid; grid-template-columns: 264px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.pane-list {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 2px;
+}
+.pv-row {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%;
+  text-align: left; padding: 10px 12px; cursor: pointer;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px;
+}
+.pv-row:hover { border-color: var(--accent); background: var(--hover); }
+.pv-row.active { border-color: var(--accent); background: var(--nav-active); }
+.pv-row.off { opacity: .62; }
+.pv-row-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pv-row-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-weight: 600; }
+.pv-row-meta { font-size: 12px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--muted); }
+.dot.on { background: var(--green); }
+.dot.off { background: var(--red); }
+.pane-detail {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; max-height: calc(100vh - 190px); overflow-y: auto;
+}
+.pane-detail h4 {
+  margin: 20px 0 8px; font-size: 12px; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--muted);
+}
+.pane-detail h4:first-of-type { margin-top: 14px; }
+.detail-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.detail-head h3 { margin: 0 0 4px; }
+.detail-head .row { align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.pv-foot { margin-top: 18px; align-items: center; }
+
+/* ---- 弹窗（添加自定义服务商） ---- */
+.modal {
+  position: fixed; inset: 0; z-index: 50; padding: 24px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .55); backdrop-filter: blur(2px);
+}
+.modal.hidden { display: none; }
+.modal-card {
+  width: min(640px, 100%); background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 14px; padding: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+}
+.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.modal-head h3 { margin: 0; }
+.modal-card .row { align-items: center; margin-top: 14px; }

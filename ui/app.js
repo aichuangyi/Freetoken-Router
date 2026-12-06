@@ -7,6 +7,7 @@ const state = {
   config: null,
   token: (typeof localStorage !== 'undefined' && localStorage.getItem('ftr_token')) || '',
   channels: [],
+  selected: '',
   profiles: {},
   logTimer: null,
 };
@@ -24,8 +25,8 @@ const I18N = {
     'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要界面令牌',
     'token.placeholder': '访问令牌（设了 auth_token 时必填）',
     'foot.endpoint': '端点',
-    'console.sub': '{enabled}/{total} 个渠道在线 · {models} 个模型 · 端点 {addr}',
-    'console.channels': '渠道', 'console.routing': '路由',
+    'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
+  'console.channels': '服务商', 'console.routing': '路由',
     'console.routeLabel': '路由模式：',
     'route.smart': '能力优先，同档位摊平流量，失败降级',
     'route.balance': '简单请求走快模型，复杂请求走强模型',
@@ -38,7 +39,7 @@ const I18N = {
     'route.desc.fast': '按实测首 token 延迟从低到高排序，同档位内摊平',
     'stat.requests': '总请求成功数', 'stat.requestsHint': '全部模型累计',
     'stat.daySuccess': '当日请求成功数', 'stat.daySuccessHint': '今日累计',
-    'stat.channels': '渠道', 'stat.channelsHint': '启用 / 总数',
+  'stat.channels': '服务商', 'stat.channelsHint': '启用 / 总数',
     'models.sub': '模型画像与实测数据；能力分和速度档可在设置里修改。',
     'models.keys': 'Key 池',
     'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
@@ -50,15 +51,14 @@ const I18N = {
     'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
     'badge.keyDisabled': '{n} key 禁用', 'badge.keyCooling': '{n} key 冷却',
     'channel.models': '{n} 个模型 · {k} 把 key', 'channel.dayReqs': '当日 {n} 次请求',
-    'channel.modelsOnly': '{n} 个模型',
-    'channel.empty': '还没有配置渠道，去设置添加',
-    'channel.noEnabled': '没有已启用的渠道（去设置里启用）',
+    'channel.empty': '还没有配置服务商，去「模型」页添加',
+    'channel.noEnabled': '没有已启用的服务商（去「模型」页启用）',
+    'channel.modelsOnly': '{n} 个模型', 'channel.shareShort': '{p}% 份额',
     'channel.total': '总请求',
     'channel.success': '成功率 {p}',
     'channel.ttft': '首token {ms}',
     'channel.tokens': '共 {n} tokens',
-    'channel.shareShort': '占比 {p}%',
-    'chat.sub': '直接发一条消息，看它实际路由到哪个渠道。',
+  'chat.sub': '直接发一条消息，看它实际路由到哪个服务商。',
     'chat.placeholder': '输入内容，例如：帮我把这段文案翻译成英文',
     'chat.stream': '流式', 'chat.send': '发送', 'chat.clear': '清空',
     'chat.waiting': '等待发送…', 'chat.sending': '发送中…', 'chat.noInput': '请输入内容', 'chat.emptyResponse': '（上游返回空响应）',
@@ -71,7 +71,7 @@ const I18N = {
     'settings.service': '服务', 'settings.listen': '监听地址', 'settings.port': '端口',
     'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '界面令牌（远程访问时填 auth_token）', 'settings.uiTokenPh': '只保存在本浏览器',
-    'settings.channels': '渠道', 'settings.addChannel': '+ 添加渠道',
+    'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.profiles': '模型画像', 'settings.profilesHint': 'capability 0–100；speed_tier：ultra / fast / medium / slow',
     'settings.addProfile': '+ 添加模型', 'settings.newProfile': '新模型',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
@@ -79,30 +79,38 @@ const I18N = {
     'settings.apiKeys': 'API Keys（逗号分隔）', 'settings.models': '模型（逗号分隔）',
     'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）',
     'settings.enable': '启用', 'settings.profileName': '模型', 'settings.profileCap': '能力分',
-    'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新渠道',
-    'common.refresh': '刷新',
-    'providers.title': '模型服务商',
-    'providers.sub': '内置服务商不可删除，自定义服务商可随时删除。点「编辑」跳到设置页修改地址、Key 与模型。',
-    'providers.add': '+ 添加服务商',
-    'providers.builtin': '内置',
-    'providers.custom': '自定义',
-    'providers.builtinTip': '内置服务商不可删除',
-    'providers.enable': '启用',
-    'providers.delete': '删除',
-    'providers.edit': '编辑',
-    'providers.meta': '{models} 个模型 · {keys} 个 Key · {reqs} 次请求',
-    'providers.noModels': '未配置模型',
-    'providers.more': '+{n}',
-    'providers.empty': '还没有服务商，点右上角「添加服务商」开始。',
-    'providers.formName': '名称',
-    'providers.formUrl': 'Base URL',
-    'providers.formKey': 'API Key（可留空）',
-    'providers.formModels': '模型（逗号或换行分隔）',
-    'providers.required': '名称、Base URL、模型都要填',
-    'providers.dup': '名称已存在，换一个',
-    'providers.saved': '已保存并热重载',
-    'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
-    'providers.stats': '模型画像与实测',
+    'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新服务商',
+  'common.refresh': '刷新', 'common.cancel': '取消',
+  'providers.title': '模型服务商',
+  'providers.sub': '左侧选服务商，右侧改配置；内置服务商不可删除。',
+  'providers.add': '+ 添加自定义服务商',
+  'providers.addTitle': '添加自定义服务商',
+  'providers.addHint': '这里只填基础配置，模型在右侧详情页里增删修改。',
+  'providers.addSave': '添加',
+  'providers.enableNow': '添加后立即启用',
+  'providers.builtin': '内置',
+  'providers.custom': '自定义',
+  'providers.builtinTip': '内置服务商不可删除',
+  'providers.enable': '启用',
+  'providers.delete': '删除',
+  'providers.basic': '基础配置',
+  'providers.models': '模型',
+  'providers.keys': 'Key 池',
+  'providers.save': '保存并热重载',
+  'providers.modelAdd': '+ 添加模型',
+  'providers.modelInputPh': '模型名，多个用逗号分隔',
+  'providers.removeModel': '移除',
+  'providers.pickOne': '左侧选一个服务商',
+  'providers.meta': '{models} 个模型 · {keys} 个 Key · {reqs} 次请求',
+  'providers.noModels': '未配置模型，先在上面添加',
+  'providers.empty': '还没有服务商，点右上角「添加自定义服务商」开始。',
+  'providers.formName': '名称',
+  'providers.formUrl': 'Base URL',
+  'providers.formKey': 'API Key（可留空）',
+  'providers.required': '名称和 Base URL 必填',
+  'providers.dup': '名称已存在，换一个',
+  'providers.saved': '已保存并热重载',
+  'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
   },
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
@@ -110,8 +118,8 @@ const I18N = {
     'pill.api': 'API', 'pill.live': 'Live', 'pill.authOn': 'auth on', 'pill.authOff': 'local', 'pill.needToken': 'UI token required',
     'token.placeholder': 'Access token (required if auth_token is set)',
     'foot.endpoint': 'Endpoint',
-    'console.sub': '{enabled}/{total} channels online · {models} models · endpoint {addr}',
-    'console.channels': 'Channels', 'console.routing': 'Routing',
+    'console.sub': '{enabled}/{total} providers online · {models} models · endpoint {addr}',
+  'console.channels': 'Providers', 'console.routing': 'Routing',
     'console.routeLabel': 'Routing mode: ',
     'route.smart': 'Capability first, spread load within tier, fail over',
     'route.balance': 'Fast models for simple prompts, strong models for complex ones',
@@ -124,7 +132,7 @@ const I18N = {
     'route.desc.fast': 'Sorted by measured time-to-first-token, spreading load within each tier',
     'stat.requests': 'Successful requests', 'stat.requestsHint': 'Across all models',
     'stat.daySuccess': 'Successful today', 'stat.daySuccessHint': 'today',
-    'stat.channels': 'Channels', 'stat.channelsHint': 'Enabled / total',
+  'stat.channels': 'Providers', 'stat.channelsHint': 'Enabled / total',
     'models.sub': 'Model profiles and measurements; edit capability and speed tier in Settings.',
     'models.keys': 'Key pools',
     'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
@@ -137,8 +145,8 @@ const I18N = {
     'badge.keyDisabled': '{n} keys disabled', 'badge.keyCooling': '{n} keys cooling',
     'channel.models': '{n} models · {k} keys', 'channel.dayReqs': '{n} requests today',
     'channel.modelsOnly': '{n} models',
-    'channel.empty': 'No channels yet — add one in Settings',
-    'channel.noEnabled': 'No enabled channels (enable one in Settings)',
+    'channel.empty': 'No providers yet — add one in Models',
+    'channel.noEnabled': 'No enabled providers (enable one in Models)',
     'channel.total': 'total requests',
     'channel.success': '{p} success',
     'channel.ttft': 'TTFT {ms}',
@@ -166,29 +174,37 @@ const I18N = {
     'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)',
     'settings.enable': 'Enabled', 'settings.profileName': 'Model', 'settings.profileCap': 'Capability',
     'settings.profileTier': 'Speed tier', 'settings.noProfiles': 'No profiles yet', 'settings.newChannel': 'New channel',
-    'common.refresh': 'Refresh',
-    'providers.title': 'Model providers',
-    'providers.sub': 'Built-in providers cannot be deleted. Custom providers can be removed at any time. Use Edit to jump to Settings for URL, keys and models.',
-    'providers.add': '+ Add provider',
-    'providers.builtin': 'built-in',
-    'providers.custom': 'custom',
-    'providers.builtinTip': 'Built-in providers cannot be deleted',
-    'providers.enable': 'Enabled',
-    'providers.delete': 'Delete',
-    'providers.edit': 'Edit',
-    'providers.meta': '{models} models · {keys} keys · {reqs} requests',
-    'providers.noModels': 'no models',
-    'providers.more': '+{n}',
-    'providers.empty': 'No providers yet. Use “Add provider” in the top right corner.',
-    'providers.formName': 'Name',
-    'providers.formUrl': 'Base URL',
-    'providers.formKey': 'API key (optional)',
-    'providers.formModels': 'Models (comma or newline separated)',
-    'providers.required': 'Name, Base URL and models are required',
-    'providers.dup': 'That name already exists',
-    'providers.saved': 'Saved and hot-reloaded',
-    'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
-    'providers.stats': 'Model profiles and measurements',
+  'common.refresh': 'Refresh', 'common.cancel': 'Cancel',
+  'providers.title': 'Model providers',
+  'providers.sub': 'Pick a provider on the left, edit it on the right. Built-in providers cannot be deleted.',
+  'providers.add': '+ Add custom provider',
+  'providers.addTitle': 'Add custom provider',
+  'providers.addHint': 'Basics only — add or remove models in the detail pane on the right.',
+  'providers.addSave': 'Add',
+  'providers.enableNow': 'Enable right away',
+  'providers.builtin': 'built-in',
+  'providers.custom': 'custom',
+  'providers.builtinTip': 'Built-in providers cannot be deleted',
+  'providers.enable': 'Enabled',
+  'providers.delete': 'Delete',
+  'providers.basic': 'Basics',
+  'providers.models': 'Models',
+  'providers.keys': 'Key pool',
+  'providers.save': 'Save and hot-reload',
+  'providers.modelAdd': '+ Add model',
+  'providers.modelInputPh': 'Model name, comma separated',
+  'providers.removeModel': 'Remove',
+  'providers.pickOne': 'Pick a provider on the left',
+  'providers.meta': '{models} models · {keys} keys · {reqs} requests',
+  'providers.noModels': 'No models yet — add one above',
+  'providers.empty': 'No providers yet. Use “Add custom provider” in the top right corner.',
+  'providers.formName': 'Name',
+  'providers.formUrl': 'Base URL',
+  'providers.formKey': 'API key (optional)',
+  'providers.required': 'Name and Base URL are required',
+  'providers.dup': 'That name already exists',
+  'providers.saved': 'Saved and hot-reloaded',
+  'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
   },
 };
 
@@ -346,7 +362,6 @@ function renderStatus(s) {
   }).join('') || `<div class="channel">${channels.length ? t('channel.noEnabled') : t('channel.empty')}</div>`;
 
   renderProviders(channels);
-  renderModelsTables(models, channels);
 
   const select = $('testModel');
   const current = select.value;
@@ -359,47 +374,9 @@ function renderStatus(s) {
   if (options.includes(current)) select.value = current;
 }
 
-function renderModelsTables(models, channels) {
-  const rows = models.slice().sort((a, b) => b.capability - a.capability).map((m) => {
-    let st = `<span class="badge on">${t('badge.normal')}</span>`;
-    if (m.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
-    else if (!m.reqs) st = `<span class="badge off">${t('badge.unused')}</span>`;
-    return `<tr>
-      <td>${esc(m.name)}</td>
-      <td>${m.capability}</td>
-      <td class="mono">${esc(m.speed_tier)}</td>
-      <td>${fmt(m.ttft, 0)}</td>
-      <td>${fmt(m.tps)}</td>
-      <td>${m.reqs || 0}</td>
-      <td>${st}</td>
-    </tr>`;
-  }).join('');
-
-  $('modelsTable').innerHTML = models.length
-    ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.tps')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th></tr>${rows}</table>`
-    : `<div class="channel">${t('table.modelEmpty')}</div>`;
-
-  const keyRows = [];
-  channels.forEach((c) => {
-    (c.keys || []).forEach((k) => {
-      let st = `<span class="badge on">${t('badge.normal')}</span>`;
-      if (k.disabled) st = `<span class="badge err">${t('badge.disabled')}</span>`;
-      else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')}</span>`;
-      keyRows.push(`<tr>
-        <td class="mono">${esc(k.id)}</td>
-        <td>${k.day_reqs || 0}</td>
-        <td>${k.day_tokens || 0}</td>
-        <td>${st}</td>
-      </tr>`);
-    });
-  });
-  $('keyTable').innerHTML = keyRows.length
-    ? `<table><tr><th>${t('table.key')}</th><th>${t('table.dayReqs')}</th><th>${t('table.dayTokens')}</th><th>${t('table.status')}</th></tr>${keyRows.join('')}</table>`
-    : `<div class="channel">${t('table.keyEmpty')}</div>`;
-}
 
 
-/* ---------------- 服务商（模型页） ---------------- */
+/* ---------------- 服务商（模型页：左侧列表 + 右侧详情） ---------------- */
 
 // config 还没加载过时先拉一次，服务商增删改都要基于 state.channels
 async function ensureConfig() {
@@ -410,51 +387,178 @@ function findChannel(name) {
   return state.channels.find((c) => c.name === name);
 }
 
-function providerCard(c) {
-  const models = c.models || [];
-  const shown = models.slice(0, 6).map((m) => `<span class="chip mono">${esc(m)}</span>`).join('');
-  const more = models.length > 6 ? `<span class="chip">+${models.length - 6}</span>` : '';
+// 当前选中的服务商；保存后名字可能变，找不到就回落到第一个
+function selectedChannel() {
+  return findChannel(state.selected) || state.channels[0] || null;
+}
+
+// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要
+function providerRow(c, active) {
+  const models = (c.models || []).length;
   const badge = c.builtin
     ? `<span class="badge on">${t('providers.builtin')}</span>`
     : `<span class="badge">${t('providers.custom')}</span>`;
-  // 内置厂商只允许停用/改 key，删除按钮置灰
-  const del = c.builtin
-    ? `<button class="small pv-del" disabled title="${esc(t('providers.builtinTip'))}">${t('providers.delete')}</button>`
-    : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
-  return `
-    <div class="provider" data-name="${esc(c.name)}">
-      <div class="pv-head">
-        <div class="pv-name">${esc(c.name)} ${badge}</div>
-        <label class="check"><input class="pv-toggle" type="checkbox" ${c.enabled ? 'checked' : ''}> ${t('providers.enable')}</label>
-      </div>
-      <div class="pv-url mono">${esc(c.base_url || '—')}</div>
-      <div class="pv-meta">${esc(t('providers.meta', { models: models.length, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</div>
-      <div class="pv-models">${shown || `<span class="chip">${esc(t('providers.noModels'))}</span>`}${more}</div>
-      <div class="pv-actions">
-        <button class="small pv-edit">${t('providers.edit')}</button>${del}
-      </div>
-    </div>`;
+  return `<button class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" data-name="${esc(c.name)}">
+      <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
+      <span class="pv-row-body">
+        <span class="pv-row-top">${esc(c.name)}${badge}</span>
+        <span class="pv-row-meta">${esc(t('providers.meta', { models, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</span>
+      </span>
+    </button>`;
 }
 
 function renderProviders(channels) {
-  const box = $('providerCards');
-  if (!box) return;
-  box.innerHTML = channels.length
-    ? channels.map(providerCard).join('')
+  const list = $('providerList');
+  if (!list) return;
+  if (!findChannel(state.selected)) {
+    const first = channels.find((c) => c.enabled) || channels[0];
+    state.selected = first ? first.name : '';
+  }
+  list.innerHTML = channels.length
+    ? channels.map((c) => providerRow(c, c.name === state.selected)).join('')
     : `<div class="channel">${t('providers.empty')}</div>`;
-  box.querySelectorAll('.provider').forEach((el) => {
-    const name = el.dataset.name;
-    el.querySelector('.pv-toggle').addEventListener('change', (e) => toggleProvider(name, e.target.checked));
-    const del = el.querySelector('.pv-del');
-    if (del && !del.disabled) del.addEventListener('click', () => deleteProvider(name));
-    el.querySelector('.pv-edit').addEventListener('click', () => {
-      showPage('settings');
-      focusChannel(name);
+  list.querySelectorAll('.pv-row').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (state.selected === el.dataset.name) return;
+      state.selected = el.dataset.name;
+      renderProviders(state.channels);
     });
+  });
+  renderProviderDetail();
+}
+
+// 右栏：可向下滚动的基础配置 + 模型增删 + key 池
+function renderProviderDetail() {
+  const box = $('providerDetail');
+  if (!box) return;
+  const ch = selectedChannel();
+  if (!ch) {
+    box.innerHTML = `<div class="channel">${t('providers.pickOne')}</div>`;
+    return;
+  }
+  state.selected = ch.name;
+  const models = (ch.models || []).slice();
+  const stats = (state.status && state.status.models) || [];
+  const rows = models.map((m) => {
+    const s = stats.find((x) => x.name === m) || {};
+    const p = state.profiles[m] || null;
+    let st = `<span class="badge on">${t('badge.normal')}</span>`;
+    if (s.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
+    else if (!s.reqs) st = `<span class="badge off">${t('badge.unused')}</span>`;
+    return `<tr>
+      <td class="mono">${esc(m)}</td>
+      <td>${p ? esc(p.capability) : '—'}</td>
+      <td class="mono">${p ? esc(p.speed_tier) : '—'}</td>
+      <td>${fmt(s.ttft, 0)}</td>
+      <td>${s.reqs || 0}</td>
+      <td>${st}</td>
+      <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
+    </tr>`;
+  }).join('');
+  const keyRows = (ch.keys || []).map((k) => {
+    let st = `<span class="badge on">${t('badge.normal')}</span>`;
+    if (k.disabled) st = `<span class="badge err">${t('badge.disabled')}</span>`;
+    else if (k.cooldown) st = `<span class="badge warn">${t('badge.cooldown')}</span>`;
+    return `<tr><td class="mono">${esc(k.id)}</td><td>${k.day_reqs || 0}</td><td>${k.day_tokens || 0}</td><td>${st}</td></tr>`;
+  }).join('');
+  // 内置服务商只能停用/改 key，删除按钮置灰
+  const del = ch.builtin
+    ? `<button class="small pv-del" disabled title="${esc(t('providers.builtinTip'))}">${t('providers.delete')}</button>`
+    : `<button class="small danger pv-del">${t('providers.delete')}</button>`;
+
+  box.innerHTML = `
+    <div class="detail-head">
+      <div>
+        <h3>${esc(ch.name)} ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}</h3>
+        <div class="sub mono">${esc(ch.base_url || '—')}</div>
+      </div>
+      <div class="row">
+        <label class="check"><input class="pv-en" type="checkbox" ${ch.enabled ? 'checked' : ''}> ${t('providers.enable')}</label>
+        ${del}
+      </div>
+    </div>
+
+    <h4>${t('providers.basic')}</h4>
+    <div class="grid-2">
+      <label>${t('settings.name')}<input data-k="name" value="${esc(ch.name)}"></label>
+      <label>${t('settings.baseUrl')}<input data-k="base_url" value="${esc(ch.base_url || '')}"></label>
+      <label>${t('settings.apiKeys')}<input data-k="api_keys" value="${esc((ch.apiKeys || []).join(', '))}"></label>
+      <label>${t('settings.rpm')}<input data-k="rpm" type="number" value="${ch.rpm || 0}"></label>
+      <label>${t('settings.rpd')}<input data-k="rpd" type="number" value="${ch.rpd || 0}"></label>
+      <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm || 0}"></label>
+    </div>
+
+    <h4>${t('providers.models')}</h4>
+    <div class="row">
+      <input id="pvModelInput" placeholder="${esc(t('providers.modelInputPh'))}">
+      <button class="small pv-madd">${t('providers.modelAdd')}</button>
+    </div>
+    ${models.length
+      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
+      : `<div class="channel">${t('providers.noModels')}</div>`}
+
+    <h4>${t('providers.keys')}</h4>
+    ${keyRows
+      ? `<table><tr><th>${t('table.key')}</th><th>${t('table.dayReqs')}</th><th>${t('table.dayTokens')}</th><th>${t('table.status')}</th></tr>${keyRows}</table>`
+      : `<div class="channel">${t('table.keyEmpty')}</div>`}
+
+    <div class="row pv-foot">
+      <button class="primary pv-save">${t('providers.save')}</button>
+      <span class="pv-msg"></span>
+    </div>`;
+
+  // 基础配置就地写回 state，保存时统一 POST
+  box.querySelectorAll('input[data-k]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const k = inp.dataset.k;
+      if (k === 'api_keys') ch.apiKeys = splitList(inp.value);
+      else if (['rpm', 'rpd', 'tpm'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
+      else ch[k] = inp.value.trim();
+    });
+  });
+  box.querySelector('.pv-en').addEventListener('change', async (e) => {
+    ch.enabled = e.target.checked;
+    await persistProviders(box.querySelector('.pv-msg'));
+    renderProviders(state.channels);
+  });
+  const delBtn = box.querySelector('.pv-del');
+  if (delBtn && !delBtn.disabled) delBtn.addEventListener('click', () => deleteProvider(ch.name));
+  box.querySelector('.pv-madd').addEventListener('click', () => addModelToProvider(ch));
+  $('pvModelInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addModelToProvider(ch);
+  });
+  box.querySelectorAll('.pv-mdel').forEach((b) => {
+    b.addEventListener('click', () => removeModelFromProvider(ch, b.dataset.model));
+  });
+  box.querySelector('.pv-save').addEventListener('click', async () => {
+    const msg = box.querySelector('.pv-msg');
+    if (await persistProviders(msg)) renderProviders(state.channels);
   });
 }
 
-// 写回 config.json 后重载配置与状态，保证卡片与状态页数据一致
+function detailMsg() {
+  return document.querySelector('#providerDetail .pv-msg');
+}
+
+// 给服务商加模型，同时补一条默认画像，否则路由排序里没有分数
+function addModelToProvider(ch) {
+  const input = $('pvModelInput');
+  const list = splitList(input.value);
+  if (!list.length) return;
+  list.forEach((m) => {
+    if (!ch.models.includes(m)) ch.models.push(m);
+    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
+  });
+  input.value = '';
+  persistProviders(detailMsg()).then(() => renderProviders(state.channels));
+}
+
+function removeModelFromProvider(ch, model) {
+  ch.models = (ch.models || []).filter((m) => m !== model);
+  persistProviders(detailMsg()).then(() => renderProviders(state.channels));
+}
+
+// 写回 config.json 后重载配置与状态，保证列表与详情数据一致
 async function persistProviders(msgEl) {
   try {
     await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
@@ -468,30 +572,39 @@ async function persistProviders(msgEl) {
   }
 }
 
-async function toggleProvider(name, on) {
-  await ensureConfig();
-  const ch = findChannel(name);
-  if (!ch) return;
-  ch.enabled = !!on;
-  await persistProviders();
-}
-
 async function deleteProvider(name) {
   await ensureConfig();
   const ch = findChannel(name);
-  if (!ch || ch.builtin) return; // 内置厂商不给删
+  if (!ch || ch.builtin) return; // 内置服务商不给删
   if (!window.confirm(t('providers.confirmDelete', { name }))) return;
   state.channels = state.channels.filter((c) => c.name !== name);
+  if (state.selected === name) state.selected = '';
   await persistProviders();
+  renderProviders(state.channels);
 }
 
+/* ---- 添加自定义服务商（弹窗） ---- */
+
+function openAddProvider() {
+  ['pvName', 'pvUrl', 'pvKey'].forEach((id) => { $(id).value = ''; });
+  $('pvEnabled').checked = true;
+  $('pvMsg').innerHTML = '';
+  $('providerModal').classList.remove('hidden');
+  $('pvName').focus();
+}
+
+function closeAddProvider() {
+  $('providerModal').classList.add('hidden');
+  $('pvMsg').innerHTML = '';
+}
+
+// 弹窗只收基础配置；模型留到右侧详情页里加
 async function addProvider() {
   const msg = $('pvMsg');
   const name = $('pvName').value.trim();
   const base = $('pvUrl').value.trim();
   const key = $('pvKey').value.trim();
-  const models = splitList($('pvModels').value);
-  if (!name || !base || !models.length) {
+  if (!name || !base) {
     msg.innerHTML = `<span class="badge err">${t('providers.required')}</span>`;
     return;
   }
@@ -501,32 +614,14 @@ async function addProvider() {
     return;
   }
   state.channels.push({
-    name, base_url: base, apiKeys: key ? [key] : [], models,
-    enabled: true, builtin: false, rpm: 0, rpd: 0, tpm: 0,
+    name, base_url: base, apiKeys: key ? [key] : [], models: [],
+    enabled: $('pvEnabled').checked, builtin: false, rpm: 0, rpd: 0, tpm: 0,
   });
-  // 新模型补一条默认画像，否则路由排序里没有分数
-  models.forEach((m) => {
-    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
-  });
+  state.selected = name;
   if (await persistProviders(msg)) {
-    ['pvName', 'pvUrl', 'pvKey', 'pvModels'].forEach((id) => { $(id).value = ''; });
-    $('providerForm').classList.add('hidden');
-    setTimeout(() => { msg.innerHTML = ''; }, 1500);
+    closeAddProvider();
+    renderProviders(state.channels);
   }
-}
-
-// 跳到设置页并高亮对应渠道卡片
-function focusChannel(name) {
-  const box = $('cfgChannels');
-  if (!box) return;
-  const el = Array.from(box.children).find((d) => {
-    const inp = d.querySelector('input[data-k="name"]');
-    return inp && inp.value === name;
-  });
-  if (!el) return;
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  el.classList.add('flash');
-  setTimeout(() => el.classList.remove('flash'), 1400);
 }
 /* ---------------- Chat ---------------- */
 
@@ -644,7 +739,7 @@ async function loadConfig() {
   $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
   updateRouteModeDesc();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
-    apiKeys: (c.api_keys || []).slice(),
+    apiKeys: (c.api_keys && c.api_keys.length ? c.api_keys : (c.api_key ? [c.api_key] : [])).slice(),
     models: (c.models || []).slice(),
     enabled: !!c.enabled,
     rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0,
@@ -656,43 +751,6 @@ async function loadConfig() {
 }
 
 function renderConfig() {
-  const box = $('cfgChannels');
-  box.innerHTML = '';
-
-  state.channels.forEach((ch, i) => {
-    const div = document.createElement('div');
-    div.className = 'cfg-channel';
-    div.innerHTML = `
-      <div class="top"><b>${esc(ch.name || '(未命名)')}</b>
-        <button class="danger small" data-del>${t('settings.delete')}</button></div>
-      <div class="grid">
-        <label>${t('settings.name')}<input data-k="name" value="${esc(ch.name)}"></label>
-        <label>${t('settings.baseUrl')}<input data-k="base_url" value="${esc(ch.base_url)}"></label>
-        <label>${t('settings.apiKeys')}<input data-k="api_keys" value="${esc((ch.apiKeys || []).join(', '))}"></label>
-        <label>${t('settings.models')}<input data-k="models" value="${esc((ch.models || []).join(', '))}"></label>
-        <label>${t('settings.rpm')}<input data-k="rpm" type="number" value="${ch.rpm}"></label>
-        <label>${t('settings.rpd')}<input data-k="rpd" type="number" value="${ch.rpd}"></label>
-        <label>${t('settings.tpm')}<input data-k="tpm" type="number" value="${ch.tpm}"></label>
-        <label class="check"><input data-k="enabled" type="checkbox" ${ch.enabled ? 'checked' : ''}> ${t('settings.enable')}</label>
-      </div>`;
-
-    div.querySelectorAll('input[data-k]').forEach((inp) => {
-      inp.addEventListener('input', () => {
-        const k = inp.dataset.k;
-        if (k === 'api_keys') ch.apiKeys = splitList(inp.value);
-        else if (k === 'models') ch.models = splitList(inp.value);
-        else if (k === 'enabled') ch.enabled = inp.checked;
-        else if (['rpm', 'rpd', 'tpm'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
-        else ch[k] = inp.value.trim();
-      });
-    });
-    div.querySelector('[data-del]').addEventListener('click', () => {
-      state.channels.splice(i, 1);
-      renderConfig();
-    });
-    box.appendChild(div);
-  });
-
   const pb = $('cfgProfiles');
   pb.innerHTML = '';
   Object.keys(state.profiles).sort().forEach((m) => pb.appendChild(profileRow(m, state.profiles[m])));
@@ -798,13 +856,6 @@ $('cfgLanguage').addEventListener('change', () => applyLanguage($('cfgLanguage')
 $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
 $('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
 
-$('cfgAddChannel').addEventListener('click', () => {
-  state.channels.push({
-    name: t('settings.newChannel'),
-    base_url: '', apiKeys: [], models: [], enabled: true, rpm: 0, rpd: 0, tpm: 0,
-  });
-  renderConfig();
-});
 $('cfgUiToken').addEventListener('input', () => {
   // 界面令牌只存在本浏览器，不写回 config.json
   const v = $('cfgUiToken').value.trim();
@@ -822,15 +873,12 @@ $('cfgAddProfile').addEventListener('click', () => {
   renderConfig();
 });
 
-$('providerAdd').addEventListener('click', () => {
-  $('providerForm').classList.toggle('hidden');
-  $('pvMsg').innerHTML = '';
-  $('pvName').focus();
-});
+$('providerAdd').addEventListener('click', openAddProvider);
 $('pvSave').addEventListener('click', addProvider);
-$('pvCancel').addEventListener('click', () => {
-  $('providerForm').classList.add('hidden');
-  $('pvMsg').innerHTML = '';
+$('pvCancel').addEventListener('click', closeAddProvider);
+$('pvClose').addEventListener('click', closeAddProvider);
+$('providerModal').addEventListener('click', (e) => {
+  if (e.target.id === 'providerModal') closeAddProvider();
 });
 $('cfgSave').addEventListener('click', saveConfig);
 

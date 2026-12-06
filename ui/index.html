@@ -44,33 +44,41 @@
         <div class="page-head">
           <div>
             <h2 data-i18n="providers.title">模型服务商</h2>
-            <p class="sub" data-i18n="providers.sub">内置服务商不可删除，自定义服务商可随时删除。</p>
+            <p class="sub" data-i18n="providers.sub">左侧选服务商，右侧改配置；内置服务商不可删除。</p>
           </div>
-          <button id="providerAdd" class="primary" data-i18n="providers.add">+ 添加服务商</button>
+          <button id="providerAdd" class="primary" data-i18n="providers.add">+ 添加自定义服务商</button>
         </div>
-        <div id="providerCards" class="providers"></div>
-        <div id="providerForm" class="provider-form hidden">
-          <div class="grid-3">
+        <div class="split">
+          <aside class="pane-list" id="providerList"></aside>
+          <div class="pane-detail" id="providerDetail"></div>
+        </div>
+      </section>
+
+      <!-- 添加自定义服务商：只填基础配置，模型在详情页里加 -->
+      <div class="modal hidden" id="providerModal">
+        <div class="modal-card">
+          <div class="modal-head">
+            <h3 data-i18n="providers.addTitle">添加自定义服务商</h3>
+            <button class="small" id="pvClose">✕</button>
+          </div>
+          <p class="sub" data-i18n="providers.addHint">这里只填基础配置，模型在右侧详情页里增删修改。</p>
+          <div class="grid-2">
             <label><span data-i18n="providers.formName">名称</span><input id="pvName" placeholder="my-provider"></label>
             <label><span data-i18n="providers.formUrl">Base URL</span><input id="pvUrl" placeholder="https://api.example.com/v1"></label>
             <label><span data-i18n="providers.formKey">API Key（可留空）</span><input id="pvKey" type="password"></label>
+            <label class="check"><input id="pvEnabled" type="checkbox" checked> <span data-i18n="providers.enableNow">添加后立即启用</span></label>
           </div>
-          <label><span data-i18n="providers.formModels">模型（逗号或换行分隔）</span><input id="pvModels" placeholder="model-a, model-b"></label>
           <div class="row">
-            <button id="pvSave" class="primary" data-i18n="settings.save">保存并热重载</button>
-            <button id="pvCancel">取消</button>
+            <button id="pvSave" class="primary" data-i18n="providers.addSave">添加</button>
+            <button id="pvCancel" data-i18n="common.cancel">取消</button>
             <span id="pvMsg"></span>
           </div>
         </div>
-        <h2 data-i18n="providers.stats">模型画像与实测</h2>
-        <div id="modelsTable"></div>
-        <h2 data-i18n="models.keys">Key pools</h2>
-        <div id="keyTable"></div>
-      </section>
+      </div>
 
       <!-- Chat -->
       <section class="page hidden" id="page-chat">
-        <p class="sub" data-i18n="chat.sub">直接发一条消息，看它实际路由到哪个渠道。</p>
+        <p class="sub" data-i18n="chat.sub">直接发一条消息，看它实际路由到哪个服务商。</p>
         <div class="chat-box">
           <textarea id="testInput" rows="6" data-i18n-ph="chat.placeholder" placeholder="输入内容…"></textarea>
           <div class="row">
@@ -132,8 +140,6 @@
         </div>
         <label class="check"><input type="checkbox" id="cfgOpenBrowser"> <span data-i18n="settings.openWindow">启动时打开桌面窗口</span></label>
 
-        <h2><span data-i18n="settings.channels">渠道</span> <button id="cfgAddChannel" class="small" data-i18n="settings.addChannel">+ 添加渠道</button></h2>
-        <div id="cfgChannels"></div>
 
         <h2><span data-i18n="settings.profiles">模型画像</span> <button id="cfgAddProfile" class="small" data-i18n="settings.addProfile">+ 添加模型</button> <span class="hint" data-i18n="settings.profilesHint">capability 0–100；speed_tier：ultra / fast / medium / slow</span></h2>
         <div id="cfgProfiles"></div>
