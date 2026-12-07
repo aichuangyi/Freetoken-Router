@@ -174,6 +174,10 @@
           <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span><input id="cfgToken"></label>
           <label><span data-i18n="settings.uiToken">界面令牌（远程访问时填 auth_token）</span><input id="cfgUiToken" type="password" data-i18n-ph="settings.uiTokenPh" placeholder="只保存在本浏览器"></label>
         </div>
+        <div id="tokenHint" class="hint-row" hidden>
+          <span data-i18n="settings.tokenHint"></span>
+          <button type="button" class="cp" id="tokenCopy" data-i18n="foot.copy">复制</button>
+        </div>
         <label class="check"><input type="checkbox" id="cfgOpenBrowser"> <span data-i18n="settings.openWindow">启动时打开桌面窗口</span></label>
 
 

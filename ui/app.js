@@ -76,6 +76,7 @@ const I18N = {
     'settings.service': '服务', 'settings.listen': '监听地址', 'settings.port': '端口',
     'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '界面令牌（远程访问时填 auth_token）', 'settings.uiTokenPh': '只保存在本浏览器',
+    'settings.tokenHint': '局域网共享：其他电脑的客户端软件里，把「API Key」框填成这个值即可，客户端会自动带请求头，你不用手写',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
     'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
@@ -190,6 +191,7 @@ const I18N = {
     'settings.service': 'Service', 'settings.listen': 'Listen address', 'settings.port': 'Port',
     'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
     'settings.uiToken': 'UI token (fill auth_token for remote access)', 'settings.uiTokenPh': 'stored in this browser only',
+    'settings.tokenHint': 'LAN sharing: paste this value into the API Key box of the client app on other PCs — the app sends the header itself',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
@@ -354,9 +356,7 @@ function endpointUrl(addr) {
 }
 
 let copyTimer = null;
-async function copyEndpoint() {
-  const btn = $('footCopy');
-  const text = $('footEndpoint').textContent.trim();
+async function copyText(text, btn) {
   if (!text || text === '—') return;
   let ok = false;
   try {
@@ -1044,6 +1044,7 @@ async function loadConfig() {
   $('cfgListen').value = cfg.listen || '127.0.0.1';
   $('cfgPort').value = cfg.port || 34567;
   $('cfgToken').value = cfg.auth_token || '';
+  $('tokenHint').hidden = !cfg.auth_token;
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
   $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
@@ -1099,6 +1100,7 @@ async function saveConfig() {
     await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
     state.token = cfg.auth_token || localStorage.getItem('ftr_token') || '';
     $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
+    $('tokenHint').hidden = !(cfg.auth_token || '');
     await loadStatus();
   } catch (e) {
     $('cfgMsg').innerHTML = `<span class="badge err">${t('settings.saveFailed')}${esc(e.message)}</span>`;
@@ -1127,7 +1129,8 @@ $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
 document.querySelectorAll('[data-theme-set]').forEach((b) => {
   b.addEventListener('click', () => applyTheme(b.dataset.themeSet));
 });
-$('footCopy').addEventListener('click', copyEndpoint);
+$('footCopy').addEventListener('click', () => copyText($('footEndpoint').textContent.trim(), $('footCopy')));
+$('tokenCopy').addEventListener('click', () => copyText($('cfgToken').value.trim(), $('tokenCopy')));
 // 说明已经并进选项文字，切换时不再需要单独更新；概览页右上角的「路由模式：xxx」点一下跳到这一项
 if ($('routePill')) $('routePill').addEventListener('click', jumpToRouteMode);
 $('cfgListen').addEventListener('input', renderClientEntry);
