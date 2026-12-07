@@ -102,7 +102,7 @@ const I18N = {
   'providers.modelInputPh': '模型名，多个用逗号分隔',
   'providers.removeModel': '移除',
   'providers.pickOne': '左侧选一个服务商',
-  'providers.meta': '{models} 个模型 · {reqs} 次请求',
+  'providers.meta': '{models} 个模型',
   'providers.moveUp': '上移（优先使用）',
   'providers.moveDown': '下移',
   'providers.realReq': '实际请求：',
@@ -210,7 +210,7 @@ const I18N = {
   'providers.modelInputPh': 'Model name, comma separated',
   'providers.removeModel': 'Remove',
   'providers.pickOne': 'Pick a provider on the left',
-  'providers.meta': '{models} models · {reqs} requests',
+  'providers.meta': '{models} models',
   'providers.moveUp': 'Move up (try first)',
   'providers.moveDown': 'Move down',
   'providers.realReq': 'Actual request:',
@@ -473,16 +473,16 @@ function selectedChannel() {
 }
 
 // 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要 + 体检结果
+// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 模型数 + ▲▼调序（全部水平排列，紧凑单行）
 function providerRow(c, active) {
   const models = (c.models || []).length;
   const badge = c.builtin
     ? `<span class="badge on">${t('providers.builtin')}</span>`
-    : `<span class="badge">${t('providers.custom')}</span>`;
+    : '';
   return `<button class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" data-name="${esc(c.name)}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
-        <span class="pv-row-top">${esc(c.name)}${badge}</span>
-        <span class="pv-row-meta">${esc(t('providers.meta', { models, reqs: c.reqs || 0 }))}</span>
+        <span class="pv-row-top">${esc(c.name)}${badge}<span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
       </span>
       <span class="pv-move">
         <button class="pv-up" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
