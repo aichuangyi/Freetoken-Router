@@ -106,7 +106,7 @@ const I18N = {
   'providers.modelInputPh': '模型名，多个用逗号分隔',
   'providers.removeModel': '移除',
   'providers.pickOne': '左侧选一个服务商',
-  'providers.meta': '{models} 个模型 · {keys} 个 Key · {reqs} 次请求',
+  'providers.meta': '{models} 个模型 · {reqs} 次请求',
   'providers.noModels': '未配置模型，先在上面添加',
   'providers.empty': '还没有服务商，点右上角「添加自定义服务商」开始。',
   'providers.formName': '名称',
@@ -222,7 +222,7 @@ const I18N = {
   'providers.modelInputPh': 'Model name, comma separated',
   'providers.removeModel': 'Remove',
   'providers.pickOne': 'Pick a provider on the left',
-  'providers.meta': '{models} models · {keys} keys · {reqs} requests',
+  'providers.meta': '{models} models · {reqs} requests',
   'providers.noModels': 'No models yet — add one above',
   'providers.empty': 'No providers yet. Use “Add custom provider” in the top right corner.',
   'providers.formName': 'Name',
@@ -558,7 +558,7 @@ function providerRow(c, active) {
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
         <span class="pv-row-top">${esc(c.name)}${badge}</span>
-        <span class="pv-row-meta">${esc(t('providers.meta', { models, keys: c.key_count || 0, reqs: c.reqs || 0 }))}</span>
+        <span class="pv-row-meta">${esc(t('providers.meta', { models, reqs: c.reqs || 0 }))}</span>
       </span>
     </button>`;
 }
