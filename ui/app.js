@@ -348,11 +348,13 @@ function showPage(name) {
   if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); }
 }
 
-/* 调用地址统一补 http://：界面上看到的和复制到剪贴板的是同一个字符串，粘上就能用 */
+/* 调用地址统一补 http:// 与 /v1：界面上看到的和复制到剪贴板的是同一个字符串，粘到客户端就能用。
+   服务端只注册了 /v1/* 路由，base_url 少写 /v1 会打到 /chat/completions 直接 404。 */
 function endpointUrl(addr) {
   const a = String(addr || '').trim();
   if (!a) return '—';
-  return /^https?:\/\//i.test(a) ? a : 'http://' + a;
+  const base = (/^https?:\/\//i.test(a) ? a : 'http://' + a).replace(/\/+$/, '');
+  return /\/v1$/i.test(base) ? base : base + '/v1';
 }
 
 let copyTimer = null;

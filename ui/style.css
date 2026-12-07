@@ -128,10 +128,10 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 }
 .tq:hover { color: var(--text); background: var(--hover); }
 .tq.active { color: var(--accent); background: var(--nav-active); border-color: var(--nav-active-line); }
-.foot-label { margin-bottom: 3px; }
-.addr-row { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.foot-label { margin-bottom: 3px; align-items: center; }
+.addr-row { margin-bottom: 8px; }
 .addr-row b {
-  flex: 1 1 auto; min-width: 0;
+  display: block;
   font-size: 11px; font-weight: 500; line-height: 1.45;
   color: var(--text); word-break: break-all;
 }
@@ -522,9 +522,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 @media (max-width: 900px) {
   /* 侧边栏也让出宽度（导航文字与 Endpoint 都还在，不隐藏任何信息） */
   .sidebar { width: 168px; flex: 0 0 168px; padding: 12px 10px; }
-  /* 调用地址独占整行、复制按钮折到下一行：URL 才不会被切碎成三段 */
-  .addr-row { flex-wrap: wrap; row-gap: 4px; }
-  .addr-row b { flex: 1 1 100%; }
+  /* 调用地址在 ≤900 时由侧栏自身宽度决定折行（不设固定列，也不加横向滚动条） */
   .content { padding: 16px; }
   .split { grid-template-columns: minmax(104px, 140px) minmax(0, 1fr); gap: 10px; }
   .split > * { min-width: 0; }
@@ -552,8 +550,10 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   /* 品牌名 132px 放不下一行时折行：「Router」原来会溢出侧栏 36px */
   .brand { flex-wrap: wrap; gap: 6px; padding: 6px 8px 18px; font-size: 13px; line-height: 1.35; }
   .kv { flex-direction: column; gap: 2px; margin-bottom: 6px; }
+  /* 标签行例外：地址标签和「复制」按钮继续并排 */
+  .foot-label { flex-direction: row; align-items: center; justify-content: space-between; }
   .side-foot { padding: 10px; }
-  /* 132px 里 URL 缩到 10px，仍然整行可读 */
+  /* URL 缩到 10px；132px 侧栏仍放不下时自然折行，不出现横向滚动条 */
   .addr-row b { font-size: 10px; }
   .content { padding: 10px; }
   .split { grid-template-columns: minmax(88px, 108px) minmax(0, 1fr); gap: 8px; }
