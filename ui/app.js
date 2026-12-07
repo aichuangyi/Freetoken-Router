@@ -47,10 +47,9 @@ const I18N = {
     'stat.daySuccess': '当日请求', 'stat.daySuccessHint': '今日累计（含失败）',
     'stat.okFail': '成功 {ok} · 失败 {fail}',
   'stat.channels': '服务商', 'stat.channelsHint': '启用 / 总数',
-    'models.sub': '模型画像与实测数据；能力分和速度档可在设置里修改。',
     'models.keys': 'Key',
-    'table.model': '模型', 'table.capability': '能力分', 'table.tier': '速度档',
-    'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': '请求', 'table.status': '状态',
+    'table.model': '模型',
+    'table.requests': '请求', 'table.status': '状态',
     'table.modelEmpty': '还没有模型',
     'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
   'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
@@ -99,7 +98,6 @@ const I18N = {
   'providers.builtinTip': '内置服务商不可删除',
   'providers.enable': '启用', 'providers.enabled': '已启用',
   'providers.delete': '删除',
-  'providers.basic': '基础配置',
   'providers.models': '模型',
   'providers.save': '保存并热重载',
   'providers.modelAdd': '+ 添加模型',
@@ -162,10 +160,9 @@ const I18N = {
     'stat.daySuccess': 'Requests today', 'stat.daySuccessHint': 'today, incl. failures',
     'stat.okFail': '{ok} ok · {fail} failed',
   'stat.channels': 'Providers', 'stat.channelsHint': 'Enabled / total',
-    'models.sub': 'Model profiles and measurements; edit capability and speed tier in Settings.',
     'models.keys': 'Key',
-    'table.model': 'Model', 'table.capability': 'Capability', 'table.tier': 'Speed tier',
-    'table.ttft': 'TTFT ms', 'table.tps': 'TPS', 'table.requests': 'Requests', 'table.status': 'Status',
+    'table.model': 'Model',
+    'table.requests': 'Requests', 'table.status': 'Status',
     'table.modelEmpty': 'No models yet',
     'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
   'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
@@ -215,7 +212,6 @@ const I18N = {
   'providers.builtinTip': 'Built-in providers cannot be deleted',
   'providers.enable': 'Enable', 'providers.enabled': 'Enabled',
   'providers.delete': 'Delete',
-  'providers.basic': 'Basics',
   'providers.models': 'Models',
   'providers.save': 'Save and hot-reload',
   'providers.modelAdd': '+ Add model',
@@ -610,7 +606,6 @@ function renderProviderDetail() {
   const stats = (state.status && state.status.models) || [];
   const rows = models.map((m) => {
     const s = stats.find((x) => x.name === m) || {};
-    const p = state.profiles[m] || null;
     const errs = s.errs || 0;
     let st = `<span class="badge on">${t('badge.normal')}</span>`;
     if (s.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
@@ -618,9 +613,6 @@ function renderProviderDetail() {
     else if (errs > 0) st = `<span class="badge err">${esc(t('badge.errs', { n: errs }))}</span>`;
     return `<tr>
       <td class="mono">${esc(m)}</td>
-      <td>${p ? esc(p.capability) : '—'}</td>
-      <td class="mono">${p ? esc(p.speed_tier) : '—'}</td>
-      <td>${fmt(s.ttft, 0)}</td>
       <td>${s.reqs || 0}</td>
       <td>${st}</td>
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
@@ -633,14 +625,13 @@ function renderProviderDetail() {
     <div class="detail-head">
       <input class="pv-name-in" data-k="name" value="${esc(ch.name)}" spellcheck="false">
       ${ch.builtin ? `<span class="badge on">${t('providers.builtin')}</span>` : `<span class="badge">${t('providers.custom')}</span>`}
+      <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
       <div class="row pv-head-actions">
         <button class="small pv-en-tog ${ch.enabled ? 'on' : 'off'}">${ch.enabled ? t('providers.enabled') : t('providers.enable')}</button>
         ${del}
       </div>
     </div>
-    <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
 
-    <h4>${t('providers.basic')}</h4>
     <div class="pv-form">
       <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
     </div>
@@ -651,7 +642,7 @@ function renderProviderDetail() {
       <button class="small pv-madd">${t('providers.modelAdd')}</button>
     </div>
     ${models.length
-      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.capability')}</th><th>${t('table.tier')}</th><th>${t('table.ttft')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
+      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
 
     <div class="row pv-foot">
