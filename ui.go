@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -434,4 +437,35 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ---------- /api/open-config（需鉴权） ----------
+
+// handleAPIOpenConfig 用系统默认程序打开 config.json。
+// 绿色版解压到哪个目录都行，用户经常找不到配置文件，这里给界面一个直接打开的入口。
+func (s *Server) handleAPIOpenConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	abs, err := filepath.Abs(configPath())
+	if err != nil {
+		writeErrJSON(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		// 走 cmd /c start 才按文件关联打开编辑器；直接调 explorer 只会弹出文件夹并选中文件
+		cmd = exec.Command("cmd", "/c", "start", "", abs)
+	case "darwin":
+		cmd = exec.Command("open", abs)
+	default:
+		cmd = exec.Command("xdg-open", abs)
+	}
+	if err := cmd.Start(); err != nil {
+		writeErrJSON(w, http.StatusInternalServerError, "打不开 config.json："+err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "path": abs})
 }

@@ -105,8 +105,10 @@ const I18N = {
   'providers.removeModel': '移除',
   'providers.pickOne': '左侧选一个服务商',
   'providers.meta': '{models} 个模型 · {reqs} 次请求',
+  'providers.realReq': '实际请求：',
+  'providers.openConfig': '打开配置文件',
   'providers.noModels': '未配置模型，先在上面添加',
-  'providers.empty': '还没有服务商，点右上角「添加自定义服务商」开始。',
+  'providers.empty': '还没有服务商，点左侧列表下方的「添加自定义服务商」开始。',
   'providers.formName': '名称',
   'providers.formUrl': 'Base URL',
   'providers.formKey': 'API Key（可留空）',
@@ -219,8 +221,10 @@ const I18N = {
   'providers.removeModel': 'Remove',
   'providers.pickOne': 'Pick a provider on the left',
   'providers.meta': '{models} models · {reqs} requests',
+  'providers.realReq': 'Actual request:',
+  'providers.openConfig': 'Open config file',
   'providers.noModels': 'No models yet — add one above',
-  'providers.empty': 'No providers yet. Use “Add custom provider” in the top right corner.',
+  'providers.empty': 'No providers yet. Use “Add custom provider” under the list on the left.',
   'providers.formName': 'Name',
   'providers.formUrl': 'Base URL',
   'providers.formKey': 'API key (optional)',
@@ -592,6 +596,21 @@ function fmtDur(sec) {
   return `${s}s`;
 }
 
+// 上游真实请求地址：proxy.go 里就是「base_url 去掉尾部斜杠 + /chat/completions」，
+// 界面照抄这个拼法，避免用户把 base_url 填成能看不能用的样子。
+function upstreamReqUrl(base) {
+  const b = String(base || '').trim().replace(/\/+$/, '');
+  return b ? b + '/chat/completions' : '';
+}
+
+// 打开 config.json：绿色版没有安装目录，用户翻不到文件时给个入口
+async function openConfigFile() {
+  try {
+    await api('/api/open-config', { method: 'POST' });
+  } catch (e) {
+    alert(e.message);
+  }
+}
 // 右栏：可向下滚动的基础配置 + 模型增删 + key 池
 function renderProviderDetail() {
   const box = $('providerDetail');
@@ -631,6 +650,7 @@ function renderProviderDetail() {
         ${del}
       </div>
     </div>
+    ${upstreamReqUrl(ch.base_url) ? `<div class="hint pv-hint" id="pvRealReq">${esc(t('providers.realReq'))} ${esc(upstreamReqUrl(ch.base_url))}</div>` : ''}
 
     <div class="pv-form">
       <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
@@ -654,6 +674,11 @@ function renderProviderDetail() {
   box.querySelectorAll('input[data-k]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.k;
+      if (k === 'base_url') {
+        const el = document.getElementById('pvRealReq');
+        const u = upstreamReqUrl(inp.value.trim());
+        if (el) el.textContent = u ? `${t('providers.realReq')} ${u}` : '';
+      }
       if (k === 'api_key') ch.apiKey = (splitList(inp.value)[0] || '');
       else if (['rpm', 'rpd', 'tpm', 'tpd'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
       else ch[k] = inp.value.trim();
@@ -1166,6 +1191,7 @@ $('cfgAddProfile').addEventListener('click', () => {
 });
 
 $('providerAdd').addEventListener('click', openAddProvider);
+$('openCfg').addEventListener('click', openConfigFile);
 $('pvSave').addEventListener('click', addProvider);
 $('pvCancel').addEventListener('click', closeAddProvider);
 $('pvClose').addEventListener('click', closeAddProvider);
