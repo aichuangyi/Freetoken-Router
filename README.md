@@ -294,3 +294,5 @@ go test -race -count=1 ./...
 - [ ] 设置页增加 `admin_token` 输入框（当前只能手改 `config.json`）
 - [ ] `weight` 加权分配落地，或从模板和界面里移除
 - [x] `go test -race` 与 100 goroutine 同别名压测（用 llvm-mingw 的 clang 补跑，全绿）
+
+- [x] v0.5.19：按搭子评审报告修 P0 一个致命并发缺陷 + P1 六条。P0：\LearnContextLimit\ 原来持锁原地改 \ModelLimits\ map，而 \GET /api/config\ 在读锁外 marshal 同一份 map——Go 的 map 竞争是 fatal error（不可 recover），并发一撞整个网关直接退出；改成写时复制（克隆渠道切片 + 该渠道的 map 后整体替换，与热重载语义一致），marshal 移进新增 \ConfigJSON()\ 的读锁内，并发回归测试覆盖。P1-1：\checkExposure\ 原来任一口令非空就放行，只设 admin_token + 监听 0.0.0.0 时客户端面（/v1/*）对同网段全开；现在非回环监听必须 auth_token（admin_token 只管 /api/*，顶替不了），界面保存前也复检同一条件，保存即被 400 拒绝。P1-2：上游终态 4xx 原样回传前补 \countClient(false)\，失败统计不再漏记。P1-3：体检分类 401 无条件判鉴权（body 里写「模型不存在」也不再误判成模型名错误），403 先看 body 是不是 key/权限问题再判。P1-4：\	runcateStr\ 改按 rune 切，中文不再被按字节切出乱码。P1-5：探针被取消时不再用半份报告覆盖上一次完整结果。P1-6：保存配置前复检暴露面。另外 POST /api/config 忽略界面回传的 \model_limits\、沿用内存学习值，学习到的上下文上限不会被界面固化（config.json 手配的仍照常生效）。

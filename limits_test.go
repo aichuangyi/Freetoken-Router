@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -176,6 +177,40 @@ func TestLearnContextLimit(t *testing.T) {
 	// 窗口未知时一律放行，不能凭猜否掉候选
 	if !(Candidate{}).Fits(1000000) {
 		t.Fatal("未知窗口应放行")
+	}
+}
+
+// 并发回归（修 P0）：LearnContextLimit 早期是持锁原地改 ModelLimits map，
+// 而 GET /api/config 在读锁外 marshal 同一份 map → fatal error:
+// concurrent map iteration and map write（不可 recover，进程直接退出）。
+// 现在学习走写时复制：并发「学习上限」与「序列化配置」任何竞争都会被 -race 抓到。
+func TestLearnContextLimitConcurrentMarshal(t *testing.T) {
+	ts, router := newTestServer(t, testConfig("http://127.0.0.1:1"))
+	_ = ts
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			router.LearnContextLimit("a", "m1", 1000+i*100)
+		}(i)
+		go func() {
+			defer wg.Done()
+			_ = router.ConfigJSON()
+			_, _ = json.Marshal(router.Config())
+		}()
+	}
+	wg.Wait()
+	// ConfigJSON 必须是可解析的 JSON（曾误把 []byte 交给 json.Encoder，被编成 base64 字符串）
+	var snap Config
+	if err := json.Unmarshal(router.ConfigJSON(), &snap); err != nil {
+		t.Fatalf("ConfigJSON 不是合法 JSON: %v", err)
+	}
+	if len(snap.Channels) == 0 {
+		t.Fatal("ConfigJSON 没带出渠道")
+	}
+	if lim := router.channelByName("a").LimitsOf("m1"); lim.Context <= 0 {
+		t.Fatal("学习没生效")
 	}
 }
 

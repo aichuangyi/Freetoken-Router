@@ -376,7 +376,9 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.router.maybeReload()
-		writeJSON(w, s.router.Config())
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(s.router.ConfigJSON())
 	case http.MethodPost:
 		if !s.adminAuthorized(r) {
 			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
@@ -408,6 +410,26 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 				writeErrJSON(w, http.StatusBadRequest, "channel "+ch.Name+" needs base_url")
 				return
 			}
+		}
+		// 学习到的上下文上限只存在于内存（LearnContextLimit 不落盘）：
+		// 界面回传的 model_limits 只是 GET 的原样回显，不能让它覆盖内存值。
+		cur := s.router.Config()
+		byName := make(map[string]map[string]ModelLimits, len(cur.Channels))
+		for i := range cur.Channels {
+			byName[cur.Channels[i].Name] = cur.Channels[i].ModelLimits
+		}
+		for i := range cfg.Channels {
+			if ml, ok := byName[cfg.Channels[i].Name]; ok {
+				cfg.Channels[i].ModelLimits = ml
+			} else {
+				cfg.Channels[i].ModelLimits = nil
+			}
+		}
+		// 保存前复检暴露面：别让用户把 listen 改成 0.0.0.0 又清空口令，
+		// 保存成功、立即生效，要等到下次重启才被拒绝。
+		if err := cfg.checkExposure(); err != nil {
+			writeErrJSON(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		data, err := json.MarshalIndent(cfg, "", "  ")
 		if err != nil {

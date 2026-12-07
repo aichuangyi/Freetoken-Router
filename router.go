@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"os"
 	"sort"
@@ -64,6 +65,19 @@ func (r *Router) Config() *Config {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.cfg
+}
+
+// ConfigJSON 序列化当前配置，marshal 在读锁内完成：ModelLimits 是运行时会被
+// LearnContextLimit 写时复制的 map，在读锁外 marshal 仍可能与写侧撞上——
+// Go 的 map 竞争是 fatal error（不可 recover），进程会直接退出。
+func (r *Router) ConfigJSON() []byte {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	data, err := json.Marshal(r.cfg)
+	if err != nil {
+		return []byte("{}")
+	}
+	return data
 }
 
 // maybeReload 每秒最多检查一次 config.json 的 mtime，变了就整体替换
@@ -303,7 +317,23 @@ func (r *Router) LearnContextLimit(chName, model string, need int) {
 			return
 		}
 		lim.Context = need - 1
-		ch.SetLimits(model, lim)
+		// 写时复制：GET /api/config 会在读锁外 marshal 这份 ModelLimits map，
+		// 原地改会撞上 concurrent map iteration and map write——Go 的 map 竞争是
+		// fatal error（不可 recover），整个网关直接退出。克隆渠道切片与该渠道的
+		// map，改副本后整体替换，与热重载「整体替换」语义一致，读侧一个锁都不用加。
+		channels := make([]Channel, len(r.cfg.Channels))
+		copy(channels, r.cfg.Channels)
+		if ch.ModelLimits != nil {
+			clone := make(map[string]ModelLimits, len(ch.ModelLimits)+1)
+			for k, v := range ch.ModelLimits {
+				clone[k] = v
+			}
+			channels[ci].ModelLimits = clone
+		}
+		channels[ci].SetLimits(model, lim)
+		newCfg := *r.cfg
+		newCfg.Channels = channels
+		r.cfg = &newCfg
 		return
 	}
 }

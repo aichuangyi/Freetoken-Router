@@ -227,6 +227,9 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 					break
 				}
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				// 终态失败已原样回传给客户端：按「客户端请求」口径记一次失败，
+				// 否则 Daily.Fail/Totals.Fail 会比实际客户端失败数偏低
+				s.router.countClient(false)
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(body))
 				return

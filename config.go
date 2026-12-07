@@ -134,19 +134,22 @@ func saveStatsAtomic(sf *StatsFile) error {
 	return os.Rename(tmp, statsPath())
 }
 
-// checkExposure 监听非回环地址却没有任何口令时拒绝启动：
-// 否则同网段任何人都能 GET /api/config 读到上游 key 明文、POST 改配置。
+// checkExposure 监听非回环地址时的暴露面检查：
+// auth_token 管客户端面（/v1/*），admin_token 只管管理面（/api/*）——
+// admin_token 顶替不了 auth_token，否则同网段任何人都能无声消耗额度。
+// 非回环监听必须 auth_token，否则拒绝启动。
 func (c *Config) checkExposure() error {
-	if c.AuthToken != "" || c.AdminToken != "" {
-		return nil
-	}
 	host := strings.Trim(strings.TrimSpace(c.Listen), "[]")
 	switch strings.ToLower(host) {
 	case "", "127.0.0.1", "localhost", "::1":
 		return nil
 	}
-	return fmt.Errorf("监听地址是 %s，但 auth_token 与 admin_token 都为空。"+
-		"这样同网段的任何程序都能读到上游 key 明文，已拒绝启动。请在 config.json 里设置 auth_token 或 admin_token", host)
+	if c.AuthToken == "" {
+		return fmt.Errorf("监听地址是 %s，但 auth_token 为空：客户端面（/v1/*）会对同网段完全开放，"+
+			"任何人都能无声消耗你的额度。admin_token 只管 /api/*，顶替不了 auth_token。"+
+			"请在 config.json 里设置 auth_token（或把 listen 改回 127.0.0.1）", host)
+	}
+	return nil
 }
 
 // isPlaceholderKey 判断是否是模板里的占位 key（如「你的_Google_AI_Studio_Key」）。

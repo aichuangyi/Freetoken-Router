@@ -187,7 +187,10 @@ func (r *Router) ProbeAll(ctx context.Context, trigger, only string) (*ProbeRepo
 	})
 
 	rep := &ProbeReport{At: time.Now().UnixMilli(), Trigger: trigger, Items: items}
-	r.setProbe(rep)
+	if ctx.Err() == nil {
+		// 被取消时不要覆盖上一次完整结果：半份报告会让人误判「全部挂了」
+		r.setProbe(rep)
+	}
 	log.Printf("[体检] %s：探测 %d 个模型，可用 %d 个", trigger, len(tasks), rep.okCount())
 	return rep, true
 }
@@ -304,6 +307,20 @@ func classifyProbe(status int, body []byte, err error) (kind, detail string) {
 	msg := jsonErrorMsg(body)
 	low := strings.ToLower(string(body))
 
+	// 401 是明确的鉴权失败，必须压过下面所有关键词判定：
+	// 有的网关 401 的 body 里就写着「模型不存在」，不能因此把 key 过期误判成模型名错误。
+	if status == 401 {
+		return "auth", firstNonEmpty(msg, "key 无效或无权限")
+	}
+	// 403 的 body 若明说 key/权限有问题，才是鉴权失败；否则各家常把
+	// 「模型不存在」挡成 403，继续走下面的关键词判定。
+	if status == 403 && containsAny(low, []string{
+		"api key", "api_key", "api-key", "invalid token",
+		"unauthorized", "authentication", "authorization", "permission",
+	}) {
+		return "auth", firstNonEmpty(msg, "key 无效或无权限")
+	}
+
 	// 「模型名过期」是免费池最常见的死法，各家返回的状态码并不统一（404/400/403 都有），
 	// 所以关键词判定必须放在状态码分支之前。
 	if status == 404 || containsAny(low, []string{
@@ -322,7 +339,7 @@ func classifyProbe(status int, body []byte, err error) (kind, detail string) {
 			return "ok", ""
 		}
 		return "empty", "200 但没有返回内容（推理模型或 max_tokens 过小）"
-	case status == 401 || status == 403:
+	case status == 403:
 		return "auth", firstNonEmpty(msg, "key 无效或无权限")
 	case status == 429:
 		return "quota", firstNonEmpty(msg, "被限流")
@@ -393,10 +410,11 @@ func firstNonEmpty(vals ...string) string {
 
 func truncateStr(s string, n int) string {
 	s = strings.TrimSpace(s)
-	if len(s) <= n {
+	// 按 rune 切：中文一个字 3 字节，按字节切会在汉字中间断出乱码
+	if len([]rune(s)) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return string([]rune(s)[:n]) + "…"
 }
 
 // modelKey 统计维度：channel:model

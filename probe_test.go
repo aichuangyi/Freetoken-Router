@@ -41,6 +41,11 @@ func TestProbeClassify(t *testing.T) {
 		{"502", 502, `bad gateway`, nil, "upstream"},
 		{"超时", 0, "", context.DeadlineExceeded, "timeout"},
 		{"网络错误", 0, "", errors.New("connection reset"), "neterr"},
+		// 401 压过关键词：body 里写「模型不存在」也不能把 key 过期误判成模型名错误（P1-3）
+		{"401 body 说模型不存在", 401, `{"error":{"message":"model does not exist"}}`, nil, "auth"},
+		// 403 的 body 明说 key/权限问题才是鉴权失败
+		{"403 api key 无效", 403, `{"error":{"message":"api key is invalid"}}`, nil, "auth"},
+		{"403 没权限", 403, `{"error":{"message":"permission denied"}}`, nil, "auth"},
 	}
 	for _, c := range cases {
 		got, _ := classifyProbe(c.status, []byte(c.body), c.err)
