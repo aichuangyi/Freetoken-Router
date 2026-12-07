@@ -84,10 +84,11 @@ func TestCandidateCapabilityFromName(t *testing.T) {
 	if len(cands) != 2 {
 		t.Fatalf("candidates = %d, want 2", len(cands))
 	}
-	if cands[0].Model != "Qwen/Qwen2.5-72B-Instruct" || cands[0].Capability != 72 {
-		t.Fatalf("first = %s/%d, want Qwen/Qwen2.5-72B-Instruct/72", cands[0].Model, cands[0].Capability)
+	// 服务商列表顺序最优先：渠道 a 排在前面，即使能力分更低也先试它
+	if cands[0].Model != "gpt-4o-mini" || cands[0].Capability != 45 {
+		t.Fatalf("first = %s/%d, want gpt-4o-mini/45 (list order wins)", cands[0].Model, cands[0].Capability)
 	}
-	if cands[1].Model != "gpt-4o-mini" || cands[1].Capability != 45 {
-		t.Fatalf("second = %s/%d, want gpt-4o-mini/45", cands[1].Model, cands[1].Capability)
+	if cands[1].Model != "Qwen/Qwen2.5-72B-Instruct" || cands[1].Capability != 72 {
+		t.Fatalf("second = %s/%d, want Qwen/Qwen2.5-72B-Instruct/72", cands[1].Model, cands[1].Capability)
 	}
 }

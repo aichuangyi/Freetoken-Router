@@ -25,6 +25,7 @@ type Candidate struct {
 	ErrRate    float64
 	Load       int64 // 累计请求数，同档位内用来摊平流量
 	Limits     ModelLimits
+	ChOrder    int // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
 }
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
@@ -162,6 +163,7 @@ func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
 			if !cand.Fits(need) {
 				continue
 			}
+			cand.ChOrder = ci
 			all = append(all, cand)
 		}
 	}
@@ -228,6 +230,7 @@ func (r *Router) directCandidates(model string, req *ChatRequest) []Candidate {
 		if !cand.Fits(need) {
 			continue
 		}
+		cand.ChOrder = ci
 		out = append(out, cand)
 	}
 	sortSmart(out)
@@ -361,9 +364,13 @@ func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID strin
 	return k, id, true
 }
 
-// sortSmart 能力优先，但按 4 分一档：同档内挑请求少的，避免头部渠道被瞬间打满
+// sortSmart 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个），
+// 之后能力分按 4 分一档：同档内挑请求少的，避免头部渠道被瞬间打满
 func sortSmart(all []Candidate) {
 	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].ChOrder != all[j].ChOrder {
+			return all[i].ChOrder < all[j].ChOrder
+		}
 		ti, tj := all[i].Capability/4, all[j].Capability/4
 		if ti != tj {
 			return ti > tj
@@ -378,9 +385,12 @@ func sortSmart(all []Candidate) {
 	})
 }
 
-// sortFast 速度优先，按 300ms 一档摊平
+// sortFast 服务商顺序最优先，之后速度优先，按 300ms 一档摊平
 func sortFast(all []Candidate) {
 	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].ChOrder != all[j].ChOrder {
+			return all[i].ChOrder < all[j].ChOrder
+		}
 		bi, bj := int(all[i].TTFT/300), int(all[j].TTFT/300)
 		if bi != bj {
 			return bi < bj

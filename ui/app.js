@@ -85,7 +85,7 @@ const I18N = {
     'settings.newChannel': '新服务商',
   'common.refresh': '刷新', 'common.cancel': '取消',
   'providers.title': '模型服务商',
-  'providers.sub': '左侧选服务商，右侧改配置；内置服务商不可删除。',
+  'providers.sub': '左侧列表的顺序就是调用顺序：越靠上的越优先先用，额度用完或故障才降级到下一个；内置服务商不可删除。',
   'providers.add': '+ 添加自定义服务商',
   'providers.addTitle': '添加自定义服务商',
   'providers.addHint': '这里只填基础配置，模型在右侧详情页里增删修改。',
@@ -103,6 +103,8 @@ const I18N = {
   'providers.removeModel': '移除',
   'providers.pickOne': '左侧选一个服务商',
   'providers.meta': '{models} 个模型 · {reqs} 次请求',
+  'providers.moveUp': '上移（优先使用）',
+  'providers.moveDown': '下移',
   'providers.realReq': '实际请求：',
   'providers.openConfig': '打开配置文件',
   'providers.noModels': '未配置模型，先在上面添加',
@@ -191,7 +193,7 @@ const I18N = {
     'settings.newChannel': 'New channel',
   'common.refresh': 'Refresh', 'common.cancel': 'Cancel',
   'providers.title': 'Model providers',
-  'providers.sub': 'Pick a provider on the left, edit it on the right. Built-in providers cannot be deleted.',
+  'providers.sub': 'The left list order is the call order: higher entries are tried first, and only fall back to the next one when quota runs out or it fails. Built-in providers cannot be deleted.',
   'providers.add': '+ Add custom provider',
   'providers.addTitle': 'Add custom provider',
   'providers.addHint': 'Basics only — add or remove models in the detail pane on the right.',
@@ -209,6 +211,8 @@ const I18N = {
   'providers.removeModel': 'Remove',
   'providers.pickOne': 'Pick a provider on the left',
   'providers.meta': '{models} models · {reqs} requests',
+  'providers.moveUp': 'Move up (try first)',
+  'providers.moveDown': 'Move down',
   'providers.realReq': 'Actual request:',
   'providers.openConfig': 'Open config file',
   'providers.noModels': 'No models yet — add one above',
@@ -480,10 +484,24 @@ function providerRow(c, active) {
         <span class="pv-row-top">${esc(c.name)}${badge}</span>
         <span class="pv-row-meta">${esc(t('providers.meta', { models, reqs: c.reqs || 0 }))}</span>
       </span>
+      <span class="pv-move">
+        <button class="pv-up" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
+        <button class="pv-down" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>
+      </span>
     </button>`;
+}
+// 上移/下移服务商：config.json 里 channels 数组的顺序就是调用顺序（越靠上越优先先用）
+function moveProvider(name, dir) {
+  const i = state.channels.findIndex((c) => c.name === name);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= state.channels.length) return;
+  const moved = state.channels.splice(i, 1)[0];
+  state.channels.splice(j, 0, moved);
+  persistProviders(null).then(() => renderProviders(state.channels));
 }
 
 function renderProviders(channels) {
+
   const list = $('providerList');
   if (!list) return;
   if (!findChannel(state.selected)) {
@@ -498,6 +516,12 @@ function renderProviders(channels) {
       if (state.selected === el.dataset.name) return;
       state.selected = el.dataset.name;
       renderProviders(state.channels);
+    });
+    el.querySelectorAll('.pv-up,.pv-down').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveProvider(el.dataset.name, btn.classList.contains('pv-up') ? -1 : 1);
+      });
     });
   });
   renderProviderDetail();
