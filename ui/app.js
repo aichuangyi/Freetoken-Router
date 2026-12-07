@@ -320,6 +320,7 @@ function applyLanguage(next) {
   if (state.status) renderStatus(state.status);
   if (state.config) renderConfig();
   if (state.config) renderClientEntry();
+  renderRouteOptions();
   $('cfgLanguage').value = lang;
 }
 
@@ -1000,14 +1001,28 @@ function toggleLogsAuto() {
   if ($('logsAuto').checked) state.logTimer = setInterval(loadLogs, 2000);
 }
 
-function updateRouteModeDesc() {
-  const m = $('cfgRouteMode').value || 'auto-smart';
+// 路由模式的说明直接并进选项文字：选中哪档，一眼就知道它怎么排；展开下拉还能对读三档
+function renderRouteOptions() {
+  const sel = $('cfgRouteMode');
+  if (!sel) return;
   const map = {
     'auto-smart': 'route.desc.smart',
     'auto-balance': 'route.desc.balance',
     'auto-fast': 'route.desc.fast',
   };
-  $('routeModeDesc').textContent = t(map[m] || 'route.desc.smart');
+  Array.from(sel.options).forEach((o) => {
+    o.textContent = `${o.value}  ${t(map[o.value] || 'route.desc.smart')}`;
+  });
+}
+
+// 从概览页右上角的「路由模式：xxx」跳过来：切到设置页、滚到这一项、闪一下边框
+function jumpToRouteMode() {
+  showPage('settings');
+  const blk = $('routeModeBlock');
+  if (!blk) return;
+  blk.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  blk.classList.add('flash-target');
+  setTimeout(() => blk.classList.remove('flash-target'), 1600);
 }
 
 // 客户端只认一个模型名，实际走哪个上游由本软件的路由模式决定（对应 Go 侧 GatewayModelID）
@@ -1041,7 +1056,7 @@ async function loadConfig() {
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
   $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
-  updateRouteModeDesc();
+  renderRouteOptions();
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
     apiKey: (c.api_key || (c.api_keys && c.api_keys[0]) || '').trim(),
@@ -1067,14 +1082,11 @@ function renderConfig() {
 
 function profileRow(name, p) {
   const row = document.createElement('div');
-  row.className = 'cfg-channel';
-  row.style.display = 'flex';
-  row.style.gap = '12px';
-  row.style.alignItems = 'flex-end';
+  row.className = 'cfg-channel prof-row';
   row.innerHTML = `
-    <label style="flex:2">${t('settings.profileName')}<input class="p-name" value="${esc(name)}"></label>
-    <label style="flex:1">${t('settings.profileCap')}<input class="p-cap" type="number" value="${p.capability || 0}"></label>
-    <label style="flex:1">${t('settings.profileTier')}
+    <label class="pf-name">${t('settings.profileName')}<input class="p-name" value="${esc(name)}"></label>
+    <label class="pf-cap">${t('settings.profileCap')}<input class="p-cap" type="number" value="${p.capability || 0}"></label>
+    <label class="pf-tier">${t('settings.profileTier')}
       <select class="p-tier">
         ${['ultra', 'fast', 'medium', 'slow'].map((x) => `<option ${p.speed_tier === x ? 'selected' : ''}>${x}</option>`).join('')}
       </select></label>
@@ -1169,7 +1181,8 @@ document.querySelectorAll('[data-theme-set]').forEach((b) => {
   b.addEventListener('click', () => applyTheme(b.dataset.themeSet));
 });
 $('footCopy').addEventListener('click', copyEndpoint);
-$('cfgRouteMode').addEventListener('change', updateRouteModeDesc);
+// 说明已经并进选项文字，切换时不再需要单独更新；概览页右上角的「路由模式：xxx」点一下跳到这一项
+if ($('routePill')) $('routePill').addEventListener('click', jumpToRouteMode);
 $('cfgListen').addEventListener('input', renderClientEntry);
 $('cfgPort').addEventListener('input', renderClientEntry);
 

@@ -170,6 +170,11 @@ nav { display: flex; flex-direction: column; gap: 4px; }
   border-radius: 999px;
 }
 .pill b { color: var(--accent); font-weight: 600; }
+/* 概览页右上角「路由模式：xxx」是入口，点一下跳到设置页那一条 */
+#routePill { cursor: pointer; }
+#routePill:hover { border-color: var(--accent); color: var(--text); }
+/* 跳过去之后闪一下边框，告诉用户「就是这里」 */
+.flash-target { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
 .content { padding: 24px; overflow: auto; flex: 1; max-width: 1120px; width: 100%; margin: 0 auto; }
 .hidden { display: none; }
 
@@ -327,6 +332,8 @@ button.danger { color: var(--red); border-color: rgba(255, 107, 107, .35); }
 }
 
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+/* 路由模式那一项占满整行：选项文字里带着说明，不能被挤窄截断 */
+.grid-3 label.span-all { grid-column: 1 / -1; }
 
 .cfg-channel {
   background: var(--panel);
@@ -339,6 +346,15 @@ button.danger { color: var(--red); border-color: rgba(255, 107, 107, .35); }
 .cfg-channel .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
 .cfg-channel label { margin: 0; }
 .cfg-channel input, .cfg-channel select { font-size: 12.5px; }
+/* 模型画像行：名称 / 能力分 / 速度档 / 删除。窄窗口按 basis 自动折行，
+   不把输入框压到看不见数字，也不许顶出横向滚动条（inline 的 flex 已挪到这里）。 */
+.cfg-channel { flex-wrap: wrap; }
+.cfg-channel > label { min-width: 0; }
+.cfg-channel input, .cfg-channel select { min-width: 0; width: 100%; }
+.prof-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.prof-row .pf-name { flex: 2 1 150px; }
+.prof-row .pf-cap { flex: 1 1 92px; }
+.prof-row .pf-tier { flex: 1 1 92px; }
 
 .hint { color: var(--muted); font-size: 11px; font-weight: 400; }
 
