@@ -508,19 +508,6 @@ func relayNonStream(w http.ResponseWriter, resp *http.Response, started time.Tim
 	return res
 }
 
-// relayUpstreamError 非重试类错误（4xx）原样回传，避免把客户端参数问题误判成渠道故障
-func relayUpstreamError(w http.ResponseWriter, resp *http.Response) {
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = "application/json; charset=utf-8"
-	}
-	w.Header().Set("Content-Type", ct)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
-}
-
 func retryableStatus(code int) bool {
 	switch code {
 	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests,

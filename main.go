@@ -64,7 +64,9 @@ func main() {
 	// 体检探针：先让窗口出来，再在后台扫一轮（只扫这一次，之后靠界面手动触发）
 	go func() {
 		time.Sleep(2 * time.Second)
-		router.ProbeAll(context.Background(), "startup", "")
+		probeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		router.ProbeAll(probeCtx, "startup", "")
 	}()
 
 	var stopOnce sync.Once

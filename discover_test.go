@@ -67,12 +67,12 @@ func TestFetchModelsOK(t *testing.T) {
 	defer up.Close()
 
 	r := newProbeRouter(t, discoverCfg(up.URL, "k1"))
-	ids, err := r.FetchModels(context.Background(), "a")
+	cat, err := r.FetchModelCatalog(context.Background(), "a")
 	if err != nil {
 		t.Fatalf("拉取失败：%v", err)
 	}
-	if len(ids) != 2 || ids[0] != "alpha" || ids[1] != "zeta" {
-		t.Fatalf("清单没按字母序：%v", ids)
+	if len(cat.IDs) != 2 || cat.IDs[0] != "alpha" || cat.IDs[1] != "zeta" {
+		t.Fatalf("清单没按字母序：%v", cat.IDs)
 	}
 	if got := auth.Load(); got != "Bearer k1" {
 		t.Fatalf("Authorization = %v，想要 Bearer k1", got)
@@ -96,7 +96,7 @@ func TestFetchModelsAuthDisablesKey(t *testing.T) {
 	defer up.Close()
 
 	r := newProbeRouter(t, discoverCfg(up.URL, "k1"))
-	if _, err := r.FetchModels(context.Background(), "a"); err == nil {
+	if _, err := r.FetchModelCatalog(context.Background(), "a"); err == nil {
 		t.Fatal("401 应该报错")
 	}
 	ks := r.snapshot().Keys[keyIDFor("a", "k1")]
@@ -114,7 +114,7 @@ func TestFetchModelsNoKey(t *testing.T) {
 	defer up.Close()
 
 	r := newProbeRouter(t, discoverCfg(up.URL))
-	if _, err := r.FetchModels(context.Background(), "a"); err == nil {
+	if _, err := r.FetchModelCatalog(context.Background(), "a"); err == nil {
 		t.Fatal("没有 key 应该报错")
 	}
 	if n := atomic.LoadInt32(&calls); n != 0 {
@@ -135,7 +135,7 @@ func TestFetchModelsExpandsEnv(t *testing.T) {
 	defer up.Close()
 
 	r := newProbeRouter(t, discoverCfg(up.URL, "${FTR_DISCOVER_KEY}"))
-	if _, err := r.FetchModels(context.Background(), "a"); err != nil {
+	if _, err := r.FetchModelCatalog(context.Background(), "a"); err != nil {
 		t.Fatalf("拉取失败：%v", err)
 	}
 	if atomic.LoadInt32(&bad) == 1 {

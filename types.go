@@ -160,7 +160,7 @@ type ModelStats struct {
 
 // KeyStats 单把 key 的配额与健康状态
 type KeyStats struct {
-	Day           string `json:"day"` // 本地日期，用于每日重置
+	Day           string `json:"day"` // UTC 日期，用于每日重置（与额度口径一致）
 	DayReqs       int    `json:"day_reqs"`
 	DayTokens     int    `json:"day_tokens"`
 	CooldownUntil int64  `json:"cooldown_until"`

@@ -427,7 +427,7 @@ func (r *Router) countClient(ok bool) {
 	if r.stats.Daily == nil {
 		r.stats.Daily = &DailyStat{}
 	}
-	today := time.Now().Format("2006-01-02")
+	today := time.Now().UTC().Format("2006-01-02")
 	if r.stats.Daily.Date != today {
 		// 跨日清零
 		r.stats.Daily.Date = today

@@ -9,7 +9,6 @@ const state = {
   channels: [],
   selected: '',
   profiles: {},
-  probe: null,
   logTimer: null,
 };
 
@@ -115,15 +114,6 @@ const I18N = {
   'providers.dup': '名称已存在，换一个',
   'providers.saved': '已保存并热重载',
   'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
-  'probe.never': '未体检', 'probe.rowOk': '{ok}/{n} 个模型可用', 'probe.rowBad': '{kind} · {ok}/{n} 可用',
-  'probe.summary': '{ok}/{n} 个模型可用', 'probe.runOne': '立即体检', 'probe.runAll': '全部体检',
-  'probe.running': '体检中…', 'probe.done': '体检完成', 'probe.failed': '体检失败：',
-  'probe.justNow': '刚刚', 'probe.minAgo': '{n} 分钟前', 'probe.hourAgo': '{n} 小时前', 'probe.dayAgo': '{n} 天前',
-  'probe.banner': '体检：{n} 个服务商里 {ok} 个可用（{when}）',
-  'probe.kind.ok': '可用', 'probe.kind.auth': 'key 无效', 'probe.kind.quota': '限流',
-  'probe.kind.missing': '模型不存在', 'probe.kind.empty': '空响应', 'probe.kind.upstream': '上游故障',
-  'probe.kind.rejected': '请求被拒', 'probe.kind.timeout': '超时', 'probe.kind.neterr': '网络错误',
-  'probe.kind.skipped': '未探测',
   'discover.fetch': '拉取模型清单', 'discover.fetching': '正在向上游拉取…',
   'discover.title': '选择要启用的模型',
   'discover.hint': '上游返回 {n} 个模型；勾选后保存。上游清单里没有的已配置模型会保留。',
@@ -230,15 +220,6 @@ const I18N = {
   'providers.dup': 'That name already exists',
   'providers.saved': 'Saved and hot-reloaded',
   'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
-  'probe.never': 'Not probed yet', 'probe.rowOk': '{ok}/{n} models OK', 'probe.rowBad': '{kind} · {ok}/{n} OK',
-  'probe.summary': '{ok}/{n} models OK', 'probe.runOne': 'Probe now', 'probe.runAll': 'Probe all',
-  'probe.running': 'Probing…', 'probe.done': 'Probe finished', 'probe.failed': 'Probe failed: ',
-  'probe.justNow': 'just now', 'probe.minAgo': '{n} min ago', 'probe.hourAgo': '{n} h ago', 'probe.dayAgo': '{n} d ago',
-  'probe.banner': 'Health check: {ok}/{n} providers usable ({when})',
-  'probe.kind.ok': 'usable', 'probe.kind.auth': 'invalid key', 'probe.kind.quota': 'rate limited',
-  'probe.kind.missing': 'model missing', 'probe.kind.empty': 'empty reply', 'probe.kind.upstream': 'upstream error',
-  'probe.kind.rejected': 'request rejected', 'probe.kind.timeout': 'timeout', 'probe.kind.neterr': 'network error',
-  'probe.kind.skipped': 'skipped',
   'discover.fetch': 'Fetch models', 'discover.fetching': 'Fetching from upstream…',
   'discover.title': 'Pick models to enable',
   'discover.hint': '{n} models returned. Models already configured but missing upstream are kept.',
@@ -486,63 +467,6 @@ function findChannel(name) {
 function selectedChannel() {
   return findChannel(state.selected) || state.channels[0] || null;
 }
-
-// ---------- 体检探针：只读 /api/probe 的结果，探针本身不进路由指标 ----------
-
-function probeItemsOf(name) {
-  const rep = state.probe && state.probe.report;
-  if (!rep || !rep.items) return [];
-  return rep.items.filter((it) => it.channel === name);
-}
-
-// 单个服务商的体检汇总：全绿 / 部分可用 / 全挂
-function probeSummary(name) {
-  const items = probeItemsOf(name);
-  if (!items.length) return null;
-  const ok = items.filter((it) => it.ok).length;
-  return { ok, total: items.length, bad: items.find((it) => !it.ok) || null, items };
-}
-
-function probeKindText(kind) {
-  return t('probe.kind.' + (kind || 'skipped'));
-}
-
-function agoText(ms) {
-  if (!ms) return '';
-  const d = Math.max(0, Date.now() - ms);
-  const min = Math.floor(d / 60000);
-  if (min < 1) return t('probe.justNow');
-  if (min < 60) return t('probe.minAgo', { n: min });
-  const h = Math.floor(min / 60);
-  if (h < 24) return t('probe.hourAgo', { n: h });
-  return t('probe.dayAgo', { n: Math.floor(h / 24) });
-}
-
-async function loadProbe() {
-  try {
-    state.probe = await api('/api/probe');
-  } catch (e) {
-    state.probe = null;
-  }
-}
-
-// 手动体检：channel 为空则扫全部（启动时的那次由后端自己做）
-async function runProbe(channel) {
-  const msg = detailMsg();
-  if (msg) msg.textContent = t('probe.running');
-  try {
-    const q = channel ? '?channel=' + encodeURIComponent(channel) : '';
-    const out = await api('/api/probe' + q, { method: 'POST' });
-    state.probe = { report: out.report, running: out.running, enabled: true };
-  } catch (e) {
-    if (msg) msg.textContent = t('probe.failed') + (e.message || e);
-    return;
-  }
-  renderProviders(state.channels);
-  if (state.status) renderStatus(state.status);
-}
-
-
 
 // 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要 + 体检结果
 function providerRow(c, active) {
@@ -1051,7 +975,7 @@ async function loadConfig() {
   renderRouteOptions();
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
-    apiKey: (c.api_key || (c.api_keys && c.api_keys[0]) || '').trim(),
+    apiKey: (c.api_key || '').trim(),
     models: (c.models || []).slice(),
     enabled: !!c.enabled,
     rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
@@ -1172,7 +1096,6 @@ applyTheme(localStorage.getItem('ftr_theme') || 'dark');
 // 启动时从 config.json 恢复语言/主题（localStorage 只负责首屏不闪）
 async function bootstrap() {
   try {
-  await loadProbe();
     const cfg = await api('/api/config');
     // 本机可直接读到 auth_token；远程访问时读不到，用设置页填的界面令牌
     if (!state.token && cfg.auth_token) state.token = cfg.auth_token;

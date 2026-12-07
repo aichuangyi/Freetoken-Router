@@ -10,35 +10,35 @@
     {
       "name": "openrouter",
       "base_url": "https://openrouter.ai/api/v1",
-      "api_keys": [],
+      "api_key": "",
       "models": [],
       "enabled": false
     },
     {
       "name": "sensenova",
       "base_url": "https://token.sensenova.cn/v1",
-      "api_keys": [],
+      "api_key": "",
       "models": [],
       "enabled": false
     },
     {
       "name": "agnes",
       "base_url": "https://api.agnes-ai.cn/v1",
-      "api_keys": [],
+      "api_key": "",
       "models": [],
       "enabled": false
     },
     {
       "name": "tokenrouter",
       "base_url": "https://api.tokenrouter.com/v1",
-      "api_keys": [],
+      "api_key": "",
       "models": [],
       "enabled": false
     },
     {
       "name": "qiniu",
       "base_url": "https://api.qnaigc.com/v1",
-      "api_keys": [],
+      "api_key": "",
       "models": [],
       "enabled": false
     }

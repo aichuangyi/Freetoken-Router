@@ -32,15 +32,6 @@ const (
 	discoverCool      = 30 * time.Second
 )
 
-// FetchModels 向上游要一次模型 id 列表。任何失败都以 error 返回，界面直接展示原文。
-func (r *Router) FetchModels(ctx context.Context, name string) ([]string, error) {
-	cat, err := r.FetchModelCatalog(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return cat.IDs, nil
-}
-
 // ModelCatalog 一次拉取的结果：模型名 + 上游自己报的窗口信息（没报的就没有对应项）
 type ModelCatalog struct {
 	IDs    []string

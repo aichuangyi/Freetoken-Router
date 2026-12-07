@@ -247,7 +247,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 
 	// 客户端请求口径：当日成功/失败 + 全时段累计（与上游尝试次数无关）
 	var daySuccess, dayFail int64
-	today := time.Now().Format("2006-01-02")
+	today := time.Now().UTC().Format("2006-01-02")
 	if snap.Daily != nil && snap.Daily.Date == today {
 		daySuccess = snap.Daily.Success
 		dayFail = snap.Daily.Fail
@@ -293,14 +293,41 @@ func (s *Server) handleAPILogs(w http.ResponseWriter, r *http.Request) {
 			lines = n
 		}
 	}
-	all := []string{}
-	if data, err := os.ReadFile(logFileName); err == nil {
-		all = strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
-		if len(all) > lines {
-			all = all[len(all)-lines:]
+	all := tailLines(logFileName, lines)
+	writeJSON(w, map[string]any{"lines": all})
+}
+
+// tailLines 只读日志末尾 64KB 再切行，避免大日志整读
+func tailLines(path string, n int) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return []string{}
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return []string{}
+	}
+	const block = 64 * 1024
+	start := info.Size() - block
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
+		return []string{}
+	}
+	lines := strings.Split(strings.TrimRight(string(buf), "\r\n"), "\n")
+	if start > 0 && len(lines) <= n {
+		// 文件很大但块里行数不够（首行被截断或单行超长）：整读一次兜底
+		if all, err := os.ReadFile(path); err == nil {
+			lines = strings.Split(strings.TrimRight(string(all), "\r\n"), "\n")
 		}
 	}
-	writeJSON(w, map[string]any{"lines": all})
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
 }
 
 // ---------- /api/probe 体检探针（需鉴权） ----------
