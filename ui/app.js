@@ -77,14 +77,12 @@ const I18N = {
     'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '界面令牌（远程访问时填 auth_token）', 'settings.uiTokenPh': '只保存在本浏览器',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
-    'settings.profiles': '模型画像', 'settings.profilesHint': 'capability 0–100；speed_tier：ultra / fast / medium / slow',
-    'settings.addProfile': '+ 添加模型', 'settings.newProfile': '新模型',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
     'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': '模型（逗号分隔）',
     'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）', 'settings.tpd': 'TPD（0=不限）',
-    'settings.enable': '启用', 'settings.profileName': '模型', 'settings.profileCap': '能力分',
-    'settings.profileTier': '速度档', 'settings.noProfiles': '暂无模型画像', 'settings.newChannel': '新服务商',
+    'settings.enable': '启用',
+    'settings.newChannel': '新服务商',
   'common.refresh': '刷新', 'common.cancel': '取消',
   'providers.title': '模型服务商',
   'providers.sub': '左侧选服务商，右侧改配置；内置服务商不可删除。',
@@ -193,14 +191,12 @@ const I18N = {
     'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
     'settings.uiToken': 'UI token (fill auth_token for remote access)', 'settings.uiTokenPh': 'stored in this browser only',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
-    'settings.profiles': 'Model profiles', 'settings.profilesHint': 'capability 0–100; speed_tier: ultra / fast / medium / slow',
-    'settings.addProfile': '+ Add model', 'settings.newProfile': 'new model',
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': 'Models (comma separated)',
     'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)', 'settings.tpd': 'TPD (0 = unlimited)',
-    'settings.enable': 'Enabled', 'settings.profileName': 'Model', 'settings.profileCap': 'Capability',
-    'settings.profileTier': 'Speed tier', 'settings.noProfiles': 'No profiles yet', 'settings.newChannel': 'New channel',
+    'settings.enable': 'Enabled',
+    'settings.newChannel': 'New channel',
   'common.refresh': 'Refresh', 'common.cancel': 'Cancel',
   'providers.title': 'Model providers',
   'providers.sub': 'Pick a provider on the left, edit it on the right. Built-in providers cannot be deleted.',
@@ -318,7 +314,6 @@ function applyLanguage(next) {
   if (active) $('pageTitle').textContent = t('page.' + active.dataset.page);
   if (!resultTouched) $('testResult').textContent = t('chat.waiting');
   if (state.status) renderStatus(state.status);
-  if (state.config) renderConfig();
   if (state.config) renderClientEntry();
   renderRouteOptions();
   $('cfgLanguage').value = lang;
@@ -710,14 +705,13 @@ function detailMsg() {
   return document.querySelector('#providerDetail .pv-msg');
 }
 
-// 给服务商加模型，同时补一条默认画像，否则路由排序里没有分数
+// 给服务商加模型（能力分与速度档按模型名自动推断，不用在这里补默认画像）
 function addModelToProvider(ch) {
   const input = $('pvModelInput');
   const list = splitList(input.value);
   if (!list.length) return;
   list.forEach((m) => {
     if (!ch.models.includes(m)) ch.models.push(m);
-    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
   });
   input.value = '';
   persistProviders(detailMsg()).then(() => renderProviders(state.channels));
@@ -847,9 +841,6 @@ async function saveModelPicker() {
     });
     ch.model_limits = lim;
   }
-  added.forEach((m) => {
-    if (!state.profiles[m]) state.profiles[m] = { capability: 70, speed_tier: 'medium' };
-  });
   if (await persistProviders($('mmMsg'))) {
     closeModelPicker();
     renderProviders(state.channels);
@@ -1068,50 +1059,6 @@ async function loadConfig() {
   state.profiles = Object.assign({}, cfg.profiles || {});
   if (cfg.language) applyLanguage(cfg.language);
   if (cfg.theme) applyTheme(cfg.theme);
-  renderConfig();
-}
-
-function renderConfig() {
-  const pb = $('cfgProfiles');
-  pb.innerHTML = '';
-  Object.keys(state.profiles).sort().forEach((m) => pb.appendChild(profileRow(m, state.profiles[m])));
-  if (!Object.keys(state.profiles).length) {
-    pb.innerHTML = `<div class="cfg-channel">${t('settings.noProfiles')}</div>`;
-  }
-}
-
-function profileRow(name, p) {
-  const row = document.createElement('div');
-  row.className = 'cfg-channel prof-row';
-  row.innerHTML = `
-    <label class="pf-name">${t('settings.profileName')}<input class="p-name" value="${esc(name)}"></label>
-    <label class="pf-cap">${t('settings.profileCap')}<input class="p-cap" type="number" value="${p.capability || 0}"></label>
-    <label class="pf-tier">${t('settings.profileTier')}
-      <select class="p-tier">
-        ${['ultra', 'fast', 'medium', 'slow'].map((x) => `<option ${p.speed_tier === x ? 'selected' : ''}>${x}</option>`).join('')}
-      </select></label>
-    <button class="danger small p-del">${t('settings.delete')}</button>`;
-
-  const inName = row.querySelector('.p-name');
-  const inCap = row.querySelector('.p-cap');
-  const inTier = row.querySelector('.p-tier');
-
-  const apply = () => {
-    if (!inName.value.trim()) return;
-    delete state.profiles[name];
-    state.profiles[inName.value.trim()] = {
-      capability: Math.max(0, Math.min(100, parseInt(inCap.value, 10) || 0)),
-      speed_tier: inTier.value,
-    };
-  };
-  inName.addEventListener('input', apply);
-  inCap.addEventListener('input', apply);
-  inTier.addEventListener('change', apply);
-  row.querySelector('.p-del').addEventListener('click', () => {
-    delete state.profiles[name];
-    renderConfig();
-  });
-  return row;
 }
 
 function splitList(s) {
@@ -1193,14 +1140,6 @@ $('cfgUiToken').addEventListener('input', () => {
   if (v) localStorage.setItem('ftr_token', v);
   else localStorage.removeItem('ftr_token');
   if (v) loadStatus();
-});
-
-$('cfgAddProfile').addEventListener('click', () => {
-  let n = Object.keys(state.profiles).length + 1;
-  let name = `new-model-${n}`;
-  while (state.profiles[name]) name = `new-model-${++n}`;
-  state.profiles[name] = { capability: 70, speed_tier: 'medium' };
-  renderConfig();
 });
 
 $('providerAdd').addEventListener('click', openAddProvider);

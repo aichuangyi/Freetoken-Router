@@ -228,14 +228,9 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 
 	models := make([]modelView, 0, len(nameSet))
 	for name := range nameSet {
-		prof, ok := cfg.Profiles[name]
-		capability, tier := 50, "medium"
-		if ok {
-			capability, tier = prof.Capability, prof.SpeedTier
-		}
-		if tier == "" {
-			tier = "medium"
-		}
+		// 能力分/速度档按模型名推断（配置文件手写的 profiles 优先）；字段保留在 JSON 里，
+		// 界面上不再展示——手填的分数既不准也不好解释。
+		capability, tier := profileFor(cfg, name)
 		mv := modelView{Name: name, Capability: capability, Tier: tier}
 		if st := agg[name]; st != nil {
 			mv.TTFT = st.StreamTTFT

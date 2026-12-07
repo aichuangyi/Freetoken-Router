@@ -222,15 +222,9 @@ func (r *Router) directCandidates(model string, req *ChatRequest) []Candidate {
 
 // buildCandidate 组装候选；调用方必须持有 r.mu 读锁
 func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *Config) Candidate {
-	capability := 50
-	tier := "medium"
-	if prof, ok := cfg.Profiles[model]; ok {
-		capability = prof.Capability
-		if prof.SpeedTier != "" {
-			tier = prof.SpeedTier
-		}
-	}
-
+	// 能力分与速度档按模型名自动推断（名字里的规模数字优先，猜不出走内置表），
+	// 用户在 config.json 的 profiles 里手写的覆盖值仍然优先；界面上不展示这些数字。
+	capability, tier := profileFor(cfg, model)
 	ttft := tierToTTFT(tier)
 	tps := tierToTPS(tier)
 	errRate := 0.0
