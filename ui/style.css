@@ -384,6 +384,9 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 
 /* ---- 模型页：左边服务商列表，右边详情 ---- */
 .split { display: grid; grid-template-columns: 264px 1fr; gap: 16px; align-items: start; }
+/* 左列 = 服务商列表 + 列表最下边的「添加自定义服务商」 */
+.pane-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pane-add { width: 100%; line-height: 1.35; white-space: normal; }
 /* 窄窗口也不再堆叠：列表收窄成 rail、右侧详情始终并排可见（具体规则见文件末尾的窄屏适配） */
 .pane-list {
   display: flex; flex-direction: column; gap: 8px;
