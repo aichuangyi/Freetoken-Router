@@ -106,7 +106,6 @@ const I18N = {
   'providers.moveUp': '上移（优先使用）',
   'providers.moveDown': '下移',
   'providers.realReq': '实际请求：',
-  'providers.openConfig': '打开配置文件',
   'providers.noModels': '未配置模型，先在上面添加',
   'providers.empty': '还没有服务商，点左侧列表下方的「添加自定义服务商」开始。',
   'providers.formName': '名称',
@@ -214,7 +213,6 @@ const I18N = {
   'providers.moveUp': 'Move up (try first)',
   'providers.moveDown': 'Move down',
   'providers.realReq': 'Actual request:',
-  'providers.openConfig': 'Open config file',
   'providers.noModels': 'No models yet — add one above',
   'providers.empty': 'No providers yet. Use “Add custom provider” under the list on the left.',
   'providers.formName': 'Name',
@@ -553,14 +551,6 @@ function upstreamReqUrl(base) {
   return b ? b + '/chat/completions' : '';
 }
 
-// 打开 config.json：绿色版没有安装目录，用户翻不到文件时给个入口
-async function openConfigFile() {
-  try {
-    await api('/api/open-config', { method: 'POST' });
-  } catch (e) {
-    alert(e.message);
-  }
-}
 // 右栏：可向下滚动的基础配置 + 模型增删 + key 池
 function renderProviderDetail() {
   const box = $('providerDetail');
@@ -1100,7 +1090,6 @@ $('cfgUiToken').addEventListener('input', () => {
 });
 
 $('providerAdd').addEventListener('click', openAddProvider);
-$('openCfg').addEventListener('click', openConfigFile);
 $('pvSave').addEventListener('click', addProvider);
 $('pvCancel').addEventListener('click', closeAddProvider);
 $('pvClose').addEventListener('click', closeAddProvider);

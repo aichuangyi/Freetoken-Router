@@ -16,24 +16,24 @@ var (
 	procGetSystemMetrics = windows.NewLazySystemDLL("user32.dll").NewProc("GetSystemMetrics")
 )
 
-// windowSize 取屏幕尺寸的 88%，避免在小屏（如 1366×768）上超出可视区域
+// windowSize 窗口取屏幕的 92%（显示器普遍 1080p 起步，直接给足空间，不再挤窄栏布局）
 func windowSize() (uint, uint) {
-	w, h := 1240, 860
+	w, h := 1440, 900
 	if sw, _, _ := procGetSystemMetrics.Call(0); sw > 0 {
-		if int(sw)*88/100 < w {
-			w = int(sw) * 88 / 100
+		if int(sw)*92/100 < w {
+			w = int(sw) * 92 / 100
 		}
 	}
 	if sh, _, _ := procGetSystemMetrics.Call(1); sh > 0 {
-		if int(sh)*88/100 < h {
-			h = int(sh) * 88 / 100
+		if int(sh)*92/100 < h {
+			h = int(sh) * 92 / 100
 		}
 	}
-	if w < 900 {
-		w = 900
+	if w < 1000 {
+		w = 1000
 	}
-	if h < 600 {
-		h = 600
+	if h < 640 {
+		h = 640
 	}
 	return uint(w), uint(h)
 }
