@@ -1,5 +1,5 @@
 """FreeToken Router 端到端冒烟：起本地 mock OpenAI 上游，直接驱动 dist/FreeTokenRouter.exe，
-验证三种路由模式的选型、连接失败降级、key 透传与流式转发。
+验证按服务商顺序的选型、连接失败降级、key 透传与流式转发。
 
 用法（标准库即可，无需 pip 安装）：
     python tools/smoke.py
@@ -171,10 +171,6 @@ def build_config(api_port: int, up_port: int) -> dict:
                 "enabled": True,
             },
         ],
-        "profiles": {
-            "strong-m": {"capability": 90, "speed_tier": "medium"},
-            "fast-m": {"capability": 60, "speed_tier": "ultra"},
-        },
     }
 
 
@@ -213,44 +209,30 @@ def run() -> bool:
 
         cases = []
 
-        # 1) auto-smart：dead 渠道连接失败，应降级到 up 渠道的强模型
-        code, body, hits, ms = chat("auto-smart", "随便聊聊")
-        ok &= code == 200 and hits == ["strong-m"]
-        cases.append(("auto-smart 能力优先 + 连接失败降级", code == 200 and hits == ["strong-m"], code, hits, ms))
-
-        # 2) auto-fast：速度优先应选 fast-m
-        code, body, hits, ms = chat("auto-fast", "随便聊聊")
+        # 1) 对外唯一模型名 freetoken-auto：dead 排第一但连不上，应降级到 up 的第一个模型
+        code, body, hits, ms = chat("freetoken-auto", "随便聊聊")
         ok &= code == 200 and hits == ["fast-m"]
-        cases.append(("auto-fast 速度优先选快模型", code == 200 and hits == ["fast-m"], code, hits, ms))
+        cases.append(("freetoken-auto 按顺序选择 + 连接失败降级", code == 200 and hits == ["fast-m"], code, hits, ms))
 
-        # 3) auto-balance 简单请求 → 快模型
-        code, body, hits, ms = chat("auto-balance", "帮我翻译一下这句话")
+        # 2) model=auto：别名同样按服务商顺序
+        code, body, hits, ms = chat("auto", "默认模式")
         ok &= code == 200 and hits == ["fast-m"]
-        cases.append(("auto-balance 简单请求走快模型", code == 200 and hits == ["fast-m"], code, hits, ms))
+        cases.append(("model=auto 别名同样按顺序", code == 200 and hits == ["fast-m"], code, hits, ms))
 
-        # 4) auto-balance 复杂请求 → 强模型（含 dead 渠道降级）
-        code, body, hits, ms = chat(
-            "auto-balance",
-            "请设计一个分布式架构，分析并发下的性能瓶颈，并给出实现方案与复杂度对比",
-        )
-        ok &= code == 200 and hits == ["strong-m"]
-        cases.append(("auto-balance 复杂请求走强模型", code == 200 and hits == ["strong-m"], code, hits, ms))
-
-        # 5) 流式：应返回 200 且 body 含 SSE 内容
-        code, body, hits, ms = chat("auto-fast", "流式一下", stream=True)
+        # 3) 流式：应返回 200 且 body 含 SSE 内容
+        code, body, hits, ms = chat("freetoken-auto", "流式一下", stream=True)
         ok &= code == 200 and "hi" in body and "data:" in body
         cases.append(("流式 SSE 转发", code == 200 and "hi" in body and "data:" in body, code, hits, ms))
 
-        # 6) 具体模型名：直接命中 up:fast-m
+        # 4) 具体模型名：直接命中 up:fast-m
         code, body, hits, ms = chat("fast-m", "直连模型")
         ok &= code == 200 and hits == ["fast-m"]
         cases.append(("指定模型名直连", code == 200 and hits == ["fast-m"], code, hits, ms))
 
-        # 7) model=auto：按设置里的默认路由模式（默认 auto-smart）
-        code, body, hits, ms = chat("auto", "默认模式")
+        # 5) 指定 strong-m：dead 也有它但连不上，应降级到 up:strong-m
+        code, body, hits, ms = chat("strong-m", "指定强模型")
         ok &= code == 200 and hits == ["strong-m"]
-        cases.append(("model=auto 走默认路由模式", code == 200 and hits == ["strong-m"], code, hits, ms))
-
+        cases.append(("指定模型名跨渠道故障降级", code == 200 and hits == ["strong-m"], code, hits, ms))
         print("\n=== FreeToken Router 端到端冒烟 ===")
         for name, passed, code, hits, ms in cases:
             mark = "PASS" if passed else "FAIL"

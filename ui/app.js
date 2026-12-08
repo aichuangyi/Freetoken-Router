@@ -8,7 +8,6 @@ const state = {
   token: (typeof localStorage !== 'undefined' && localStorage.getItem('ftr_token')) || '',
   channels: [],
   selected: '',
-  profiles: {},
   logTimer: null,
 };
 
@@ -27,21 +26,11 @@ const I18N = {
     'foot.endpoint': '调用地址',
     'foot.copy': '复制', 'foot.copied': '已复制', 'foot.copyFail': '复制失败',
     'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
-  'console.channels': '服务商', 'console.routing': '路由',
-    'console.routeLabel': '路由模式：',
-    'route.smart': '能力优先，同档位摊平流量，失败降级',
-    'route.balance': '简单请求走快模型，复杂请求走强模型',
-    'route.fast': '按实测首 token 延迟排序，同档位摊平',
-    'console.routeMode': '当前路由模式',
-    'settings.routeMode': '路由模式',
-    'settings.routeModeSelect': '当前模式',
+  'console.channels': '服务商',
     'settings.clientEntry': '客户端这样填',
     'settings.clientAddr': '地址',
     'settings.clientModel': '模型',
     'settings.clientKey': 'Key 随意填（未设访问令牌时）',
-    'route.desc.smart': '按能力分从高到低排序，同档位内摊平流量，失败自动降级',
-    'route.desc.balance': '自动判断请求复杂度：简单请求走快模型，复杂请求走强模型',
-    'route.desc.fast': '按实测首 token 延迟从低到高排序，同档位内摊平',
     'stat.requests': '总请求', 'stat.requestsHint': '累计（含失败）',
     'stat.daySuccess': '当日请求', 'stat.daySuccessHint': '今日累计（含失败）',
     'stat.okFail': '成功 {ok} · 失败 {fail}',
@@ -67,7 +56,7 @@ const I18N = {
     'chat.stream': '流式', 'chat.send': '发送', 'chat.clear': '清空',
     'chat.waiting': '等待发送…', 'chat.sending': '发送中…', 'chat.noInput': '请输入内容', 'chat.emptyResponse': '（上游返回空响应）',
     'chat.requestFailed': '请求失败：', 'chat.http': 'HTTP {code} · 路由 {route} · {ms}',
-    'chat.defaultMode': '默认模式',
+    'chat.gateway': '网关自动选服务商',
     'logs.refresh': '刷新', 'logs.auto': '自动刷新（2s）', 'logs.recent': '显示最近 300 行',
     'logs.loading': '加载中…', 'logs.empty': '(日志为空)', 'logs.failed': '读取失败：',
     'settings.appearance': '外观', 'settings.language': '界面语言', 'settings.theme': '主题',
@@ -133,21 +122,11 @@ const I18N = {
     'foot.endpoint': 'Endpoint',
     'foot.copy': 'Copy', 'foot.copied': 'Copied', 'foot.copyFail': 'Failed',
     'console.sub': '{enabled}/{total} providers online · {models} models · endpoint {addr}',
-  'console.channels': 'Providers', 'console.routing': 'Routing',
-    'console.routeLabel': 'Routing mode: ',
-    'route.smart': 'Capability first, spread load within tier, fail over',
-    'route.balance': 'Fast models for simple prompts, strong models for complex ones',
-    'route.fast': 'Sorted by measured time-to-first-token, spread within tier',
-    'console.routeMode': 'Current routing mode',
-    'settings.routeMode': 'Routing mode',
-    'settings.routeModeSelect': 'Current mode',
+    'console.channels': 'Providers',
     'settings.clientEntry': 'Fill in your client:',
     'settings.clientAddr': 'Base URL',
     'settings.clientModel': 'Model',
     'settings.clientKey': 'Any key (no token set)',
-    'route.desc.smart': 'Sorted by capability, spreading load within each tier, fail over on errors',
-    'route.desc.balance': 'Classifies prompt complexity: fast models for simple requests, strong models for complex ones',
-    'route.desc.fast': 'Sorted by measured time-to-first-token, spreading load within each tier',
     'stat.requests': 'Total requests', 'stat.requestsHint': 'all time, incl. failures',
     'stat.daySuccess': 'Requests today', 'stat.daySuccessHint': 'today, incl. failures',
     'stat.okFail': '{ok} ok · {fail} failed',
@@ -174,7 +153,7 @@ const I18N = {
     'chat.stream': 'Stream', 'chat.send': 'Send', 'chat.clear': 'Clear',
     'chat.waiting': 'Ready.', 'chat.sending': 'Sending…', 'chat.noInput': 'Enter some text first', 'chat.emptyResponse': '(upstream returned an empty response)',
     'chat.requestFailed': 'Request failed: ', 'chat.http': 'HTTP {code} · route {route} · {ms}',
-    'chat.defaultMode': 'default mode',
+    'chat.gateway': 'gateway picks provider',
     'logs.refresh': 'Refresh', 'logs.auto': 'Auto refresh (2s)', 'logs.recent': 'Last 300 lines',
     'logs.loading': 'Loading…', 'logs.empty': '(log is empty)', 'logs.failed': 'Failed to read: ',
     'settings.appearance': 'Appearance', 'settings.language': 'Language', 'settings.theme': 'Theme',
@@ -300,7 +279,6 @@ function applyLanguage(next) {
   if (!resultTouched) $('testResult').textContent = t('chat.waiting');
   if (state.status) renderStatus(state.status);
   if (state.config) renderClientEntry();
-  renderRouteOptions();
   $('cfgLanguage').value = lang;
 }
 
@@ -378,8 +356,8 @@ async function loadStatus() {
     renderStatus(s);
   } catch (e) {
     // 远程访问且没填界面令牌时会 401：给出提示，引导去设置页填写
-    if (String(e.message || '').indexOf('invalid api key') >= 0 && $('routePill')) {
-      $('routePill').textContent = t('pill.needToken');
+    if (String(e.message || '').indexOf('invalid api key') >= 0 && $('uiErr')) {
+      $('uiErr').textContent = t('pill.needToken');
     }
   }
 }
@@ -404,10 +382,6 @@ function renderStatus(s) {
     </div>`).join('');
 
 
-  const mode = s.route_mode || 'auto-smart';
-  if ($('routePill')) {
-    $('routePill').innerHTML = `${esc(t('console.routeLabel'))}<b>${esc(mode)}</b>`;
-  }
 
   const enabledChannels = channels
     .filter((c) => c.enabled)
@@ -444,9 +418,9 @@ function renderStatus(s) {
   const select = $('testModel');
   const current = select.value;
   const names = new Set(models.map((m) => m.name));
-  const options = ['auto', 'auto-smart', 'auto-balance', 'auto-fast', ...Array.from(names).sort()];
+  const options = ['freetoken-auto', ...Array.from(names).sort()];
   select.innerHTML = options.map((m) => {
-    const label = m === 'auto' ? `auto · ${t('chat.defaultMode')}` : m;
+    const label = m === 'freetoken-auto' ? `freetoken-auto · ${t('chat.gateway')}` : m;
     return `<option value="${esc(m)}">${esc(label)}</option>`;
   }).join('');
   if (options.includes(current)) select.value = current;
@@ -936,31 +910,8 @@ function toggleLogsAuto() {
   if ($('logsAuto').checked) state.logTimer = setInterval(loadLogs, 2000);
 }
 
-// 路由模式的说明直接并进选项文字：选中哪档，一眼就知道它怎么排；展开下拉还能对读三档
-function renderRouteOptions() {
-  const sel = $('cfgRouteMode');
-  if (!sel) return;
-  const map = {
-    'auto-smart': 'route.desc.smart',
-    'auto-balance': 'route.desc.balance',
-    'auto-fast': 'route.desc.fast',
-  };
-  Array.from(sel.options).forEach((o) => {
-    o.textContent = `${o.value}  ${t(map[o.value] || 'route.desc.smart')}`;
-  });
-}
 
-// 从概览页右上角的「路由模式：xxx」跳过来：切到设置页、滚到这一项、闪一下边框
-function jumpToRouteMode() {
-  showPage('settings');
-  const blk = $('routeModeBlock');
-  if (!blk) return;
-  blk.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  blk.classList.add('flash-target');
-  setTimeout(() => blk.classList.remove('flash-target'), 1600);
-}
-
-// 客户端只认一个模型名，实际走哪个上游由本软件的路由模式决定（对应 Go 侧 GatewayModelID）
+// 客户端只认一个模型名，实际走哪个上游由网关按服务商顺序选择（对应 Go 侧 GatewayModelID）
 const GATEWAY_MODEL = 'freetoken-auto';
 
 function clientBaseURL() {
@@ -991,8 +942,6 @@ async function loadConfig() {
   $('tokenHint').hidden = !cfg.auth_token;
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
-  $('cfgRouteMode').value = cfg.route_mode || 'auto-smart';
-  renderRouteOptions();
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
     apiKey: (c.api_key || '').trim(),
@@ -1001,7 +950,6 @@ async function loadConfig() {
     rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
     model_quotas: Object.assign({}, c.model_quotas || {}),
   }));
-  state.profiles = Object.assign({}, cfg.profiles || {});
   if (cfg.language) applyLanguage(cfg.language);
   if (cfg.theme) applyTheme(cfg.theme);
 }
@@ -1019,7 +967,6 @@ function configPayload() {
     open_browser: $('cfgOpenBrowser').checked,
     language: lang,
     theme: theme,
-    route_mode: $('cfgRouteMode').value || 'auto-smart',
     channels: state.channels.map((c) => ({
       name: c.name.trim(),
       base_url: c.base_url.trim(),
@@ -1032,7 +979,6 @@ function configPayload() {
       model_quotas: Object.assign({}, c.model_quotas || {}),
       model_limits: Object.assign({}, c.model_limits || {}),
     })),
-    profiles: state.profiles,
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
     probe: (state.config && state.config.probe) || undefined,
   };
@@ -1075,8 +1021,6 @@ document.querySelectorAll('[data-theme-set]').forEach((b) => {
 });
 $('footCopy').addEventListener('click', () => copyText($('footEndpoint').textContent.trim(), $('footCopy')));
 $('tokenCopy').addEventListener('click', () => copyText($('cfgToken').value.trim(), $('tokenCopy')));
-// 说明已经并进选项文字，切换时不再需要单独更新；概览页右上角的「路由模式：xxx」点一下跳到这一项
-if ($('routePill')) $('routePill').addEventListener('click', jumpToRouteMode);
 $('cfgListen').addEventListener('input', renderClientEntry);
 $('cfgPort').addEventListener('input', renderClientEntry);
 

@@ -9,17 +9,15 @@ import (
 // ---------- 配置 ----------
 
 type Config struct {
-	Listen      string                  `json:"listen,omitempty"`       // 监听地址，默认 127.0.0.1
-	Port        int                     `json:"port"`                   // 端口，默认 34567
-	AuthToken   string                  `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
-	AdminToken  string                  `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
-	OpenBrowser *bool                   `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
-	Language    string                  `json:"language,omitempty"`     // zh / en
-	Theme       string                  `json:"theme,omitempty"`        // dark / light
-	RouteMode   string                  `json:"route_mode,omitempty"`   // auto-smart / auto-balance / auto-fast
-	Channels    []Channel               `json:"channels"`
-	Profiles    map[string]ModelProfile `json:"profiles"`
-	Probe       *ProbeConfig            `json:"probe,omitempty"` // 可选：启动体检探针
+	Listen      string       `json:"listen,omitempty"`       // 监听地址，默认 127.0.0.1
+	Port        int          `json:"port"`                   // 端口，默认 34567
+	AuthToken   string       `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
+	AdminToken  string       `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
+	OpenBrowser *bool        `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
+	Language    string       `json:"language,omitempty"`     // zh / en
+	Theme       string       `json:"theme,omitempty"`        // dark / light
+	Channels    []Channel    `json:"channels"`
+	Probe       *ProbeConfig `json:"probe,omitempty"` // 可选：启动体检探针
 }
 
 func (c *Config) Address() string {
@@ -136,12 +134,6 @@ func (c *Channel) Key() string {
 	return ""
 }
 
-// ModelProfile 模型能力画像（静态配置部分）
-type ModelProfile struct {
-	Capability int    `json:"capability"`           // 0-100 能力分
-	SpeedTier  string `json:"speed_tier,omitempty"` // ultra/fast/medium/slow，无实测数据时兜底
-}
-
 // ---------- 统计（自动维护） ----------
 
 // ModelStats 模型实测数据，按 channel:model 维度
@@ -235,7 +227,7 @@ type ChatRequest struct {
 	MaxTokens int           `json:"max_tokens,omitempty"` // 只为按候选上限钳制；其余字段原样透传
 }
 
-// GatewayModelID 对外唯一暴露的模型名；客户端选它，实际走哪家由网关按 route_mode 决定
+// GatewayModelID 对外唯一暴露的模型名；客户端选它，网关按服务商顺序选实际上游
 const GatewayModelID = "freetoken-auto"
 
 // ModelInfo /v1/models 响应项

@@ -107,16 +107,14 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		TTFT     float64   `json:"ttft"`
 	}
 	type modelView struct {
-		Name       string  `json:"name"`
-		Capability int     `json:"capability"`
-		Tier       string  `json:"speed_tier"`
-		TTFT       float64 `json:"ttft"`
-		TTFB       float64 `json:"ttfb"`
-		TPS        float64 `json:"tps"`
-		Reqs       int64   `json:"reqs"`
-		Errs       int64   `json:"errs"`
-		Consec     int     `json:"consec"`
-		Cooldown   bool    `json:"cooldown"`
+		Name     string  `json:"name"`
+		TTFT     float64 `json:"ttft"`
+		TTFB     float64 `json:"ttfb"`
+		TPS      float64 `json:"tps"`
+		Reqs     int64   `json:"reqs"`
+		Errs     int64   `json:"errs"`
+		Consec   int     `json:"consec"`
+		Cooldown bool    `json:"cooldown"`
 	}
 
 	now := time.Now().UnixMilli()
@@ -219,19 +217,13 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			nameSet[m] = true
 		}
 	}
-	for name := range cfg.Profiles {
-		nameSet[name] = true
-	}
 	for name := range agg {
 		nameSet[name] = true
 	}
 
 	models := make([]modelView, 0, len(nameSet))
 	for name := range nameSet {
-		// 能力分/速度档按模型名推断（配置文件手写的 profiles 优先）；字段保留在 JSON 里，
-		// 界面上不再展示——手填的分数既不准也不好解释。
-		capability, tier := profileFor(cfg, name)
-		mv := modelView{Name: name, Capability: capability, Tier: tier}
+		mv := modelView{Name: name}
 		if st := agg[name]; st != nil {
 			mv.TTFT = st.StreamTTFT
 			mv.TTFB = st.NonStreamTTFB
@@ -256,7 +248,6 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"address":         cfg.Address(),
 		"auth":            cfg.AuthToken != "",
-		"route_mode":      cfg.RouteMode,
 		"version":         Version,
 		"day_success":     daySuccess,
 		"day_fail":        dayFail,
@@ -425,11 +416,6 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if cfg.Theme != "light" {
 			cfg.Theme = "dark"
-		}
-		switch cfg.RouteMode {
-		case "auto-smart", "auto-balance", "auto-fast":
-		default:
-			cfg.RouteMode = "auto-smart"
 		}
 		for i := range cfg.Channels {
 			ch := &cfg.Channels[i]

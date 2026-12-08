@@ -5,7 +5,6 @@
   "open_browser": true,
   "language": "zh",
   "theme": "dark",
-  "route_mode": "auto-smart",
   "channels": [
     {
       "name": "openrouter",
@@ -42,6 +41,5 @@
       "models": [],
       "enabled": false
     }
-  ],
-  "profiles": {}
+  ]
 }

@@ -62,8 +62,8 @@ body {
 /* ---------- 侧边栏 ---------- */
 
 .sidebar {
-  width: 212px;
-  flex: 0 0 212px;
+  width: 176px;
+  flex: 0 0 176px;
   background: var(--side);
   border-right: 1px solid var(--line);
   display: flex;
@@ -75,10 +75,12 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 22px;
-  font-size: 15px;
+  padding: 6px 10px 20px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--title);
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 .logo { color: var(--accent); }
 .brand-sub { color: var(--muted); font-weight: 500; }
@@ -173,11 +175,6 @@ nav { display: flex; flex-direction: column; gap: 4px; }
   border-radius: 999px;
 }
 .pill b { color: var(--accent); font-weight: 600; }
-/* 概览页右上角「路由模式：xxx」是入口，点一下跳到设置页那一条 */
-#routePill { cursor: pointer; }
-#routePill:hover { border-color: var(--accent); color: var(--text); }
-/* 跳过去之后闪一下边框，告诉用户「就是这里」 */
-.flash-target { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
 .content { padding: 24px; overflow: auto; flex: 1; max-width: 1120px; width: 100%; margin: 0 auto; }
 .hidden { display: none; }
 
@@ -400,7 +397,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 }
 
 /* ---- 模型页：左边服务商列表，右边详情 ---- */
-.split { display: grid; grid-template-columns: 264px 1fr; gap: 16px; align-items: start; }
+.split { display: grid; grid-template-columns: 208px 1fr; gap: 12px; align-items: start; }
 /* 左列 = 服务商列表 + 列表最下边的「添加自定义服务商」 */
 .pane-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pane-add { width: 100%; line-height: 1.35; white-space: normal; }

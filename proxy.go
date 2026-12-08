@@ -77,19 +77,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chatReq.Model = strings.TrimSpace(chatReq.Model)
-	switch chatReq.Model {
-	case "", "auto", "default", GatewayModelID:
-		// freetoken-auto / 空模型名 / auto 都走设置里的默认路由模式
-		chatReq.Model = s.router.Config().RouteMode
-		if chatReq.Model == "" {
-			chatReq.Model = "auto-smart"
-		}
-	}
-
-	isAlias := strings.HasPrefix(chatReq.Model, "auto-")
+	// freetoken-auto / 空模型名 / auto 都走顺序路由：网关按服务商顺序选实际上游
+	isAlias := chatReq.Model == "" || chatReq.Model == "auto" || chatReq.Model == "default" || chatReq.Model == GatewayModelID
 	var cands []Candidate
 	if isAlias {
-		cands = s.router.selectModel(chatReq.Model, &chatReq)
+		cands = s.router.selectModel(&chatReq)
 	} else {
 		cands = s.router.directCandidates(chatReq.Model, &chatReq)
 	}
@@ -590,7 +582,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.router.maybeReload()
-	// 对外只暴露一个入口模型：客户端选它，真正走哪家/哪个模型由网关按 route_mode 决定。
+	// 对外只暴露一个入口模型：客户端选它，真正走哪家/哪个模型由网关按服务商顺序决定。
 	// 上游模型名（含 auto-* 别名）不列出来，避免客户端绕过聚合直接绑死某一家。
 	info := ModelInfo{ID: GatewayModelID, Object: "model", OwnedBy: "freetoken-router"}
 	// 窗口只报候选里最小的那个（见 ContextRange）：客户端照着它截断，
@@ -614,14 +606,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "鉴权: %s\n", onOff(cfg.AuthToken != ""))
 	fmt.Fprintf(w, "渠道: %d 个，启用 %d 个\n", len(cfg.Channels), enabledChannels(cfg))
 	fmt.Fprintf(w, "热重载: 编辑 config.json 后 1 秒内生效（端口需重启）\n")
-	fmt.Fprintf(w, "\n对外模型: %s（客户端只填这一个，内部按 route_mode 选择实际上游）\n", GatewayModelID)
+	fmt.Fprintf(w, "\n对外模型: %s（客户端只填这一个，内部按服务商顺序选择实际上游）\n", GatewayModelID)
 	if minCtx, _ := s.router.ContextRange(); minCtx > 0 {
 		fmt.Fprintf(w, "上下文窗口: 候选里最小 %d tokens（客户端按它截断；更大的对话会被跳到装得下的候选）\n", minCtx)
 	}
-	fmt.Fprintln(w, "路由模式:")
-	fmt.Fprintln(w, "  auto-smart   能力优先（同档位摊平流量）")
-	fmt.Fprintln(w, "  auto-balance 均衡（规则分类复杂度）")
-	fmt.Fprintln(w, "  auto-fast    速度优先（实测 TTFT）")
+	fmt.Fprintf(w, "路由: 按服务商顺序选择（额度用完/故障自动降级到下一个）\n")
 	fmt.Fprintln(w, "\n配额维度: 每 key 的 RPM / RPD / TPM")
 }
 

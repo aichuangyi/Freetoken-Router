@@ -14,18 +14,17 @@ const maxAttempts = 3
 
 // Candidate 一个候选目标（渠道 + 模型，key 在尝试时选定）
 type Candidate struct {
-	Channel    *Channel
-	Model      string
-	APIKey     string
-	KeyID      string
-	Key        string // "channel:model"，模型统计维度
-	Capability int
-	TTFT       float64 // ms，优先实测
-	TPS        float64
-	ErrRate    float64
-	Load       int64 // 累计请求数，同档位内用来摊平流量
-	Limits     ModelLimits
-	ChOrder    int // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
+	Channel *Channel
+	Model   string
+	APIKey  string
+	KeyID   string
+	Key     string  // "channel:model"，模型统计维度
+	TTFT    float64 // ms，优先实测
+	TPS     float64
+	ErrRate float64
+	Load    int64 // 累计请求数，同档位内用来摊平流量
+	Limits  ModelLimits
+	ChOrder int // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
 }
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
@@ -137,8 +136,8 @@ func (r *Router) ReloadNow() error {
 	return nil
 }
 
-// selectModel 按路由模式返回排好序的候选列表
-func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
+// selectModel 按服务商顺序返回排好序的候选列表（列表顺序即调用顺序）
+func (r *Router) selectModel(req *ChatRequest) []Candidate {
 	need := req.NeedTokens()
 	now := time.Now().UnixMilli()
 	r.mu.RLock()
@@ -173,29 +172,7 @@ func (r *Router) selectModel(mode string, req *ChatRequest) []Candidate {
 		return nil
 	}
 
-	switch mode {
-	case "auto-fast":
-		sortFast(all)
-	case "auto-balance":
-		if ClassifyRequest(req) >= 50 {
-			sortSmart(all)
-		} else {
-			// 简单请求：能力达标的模型里挑最快的
-			filtered := make([]Candidate, 0, len(all))
-			for _, c := range all {
-				if c.Capability >= 40 {
-					filtered = append(filtered, c)
-				}
-			}
-			if len(filtered) == 0 {
-				filtered = all
-			}
-			sortFast(filtered)
-			return filtered
-		}
-	default: // auto-smart 或未知别名
-		sortSmart(all)
-	}
+	sortCandidates(all)
 	return all
 }
 
@@ -233,17 +210,14 @@ func (r *Router) directCandidates(model string, req *ChatRequest) []Candidate {
 		cand.ChOrder = ci
 		out = append(out, cand)
 	}
-	sortSmart(out)
+	sortCandidates(out)
 	return out
 }
 
 // buildCandidate 组装候选；调用方必须持有 r.mu 读锁
 func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *Config) Candidate {
-	// 能力分与速度档按模型名自动推断（名字里的规模数字优先，猜不出走内置表），
-	// 用户在 config.json 的 profiles 里手写的覆盖值仍然优先；界面上不展示这些数字。
-	capability, tier := profileFor(cfg, model)
-	ttft := tierToTTFT(tier)
-	tps := tierToTPS(tier)
+	ttft := 0.0
+	tps := 0.0
 	errRate := 0.0
 	load := int64(0)
 	if st != nil {
@@ -264,15 +238,14 @@ func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *
 	}
 
 	return Candidate{
-		Channel:    ch,
-		Model:      model,
-		Key:        ch.Name + ":" + model,
-		Capability: capability,
-		TTFT:       ttft,
-		TPS:        tps,
-		ErrRate:    errRate,
-		Load:       load,
-		Limits:     ch.LimitsOf(model),
+		Channel: ch,
+		Model:   model,
+		Key:     ch.Name + ":" + model,
+		TTFT:    ttft,
+		TPS:     tps,
+		ErrRate: errRate,
+		Load:    load,
+		Limits:  ch.LimitsOf(model),
 	}
 }
 
@@ -364,16 +337,12 @@ func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID strin
 	return k, id, true
 }
 
-// sortSmart 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个），
-// 之后能力分按 4 分一档：同档内挑请求少的，避免头部渠道被瞬间打满
-func sortSmart(all []Candidate) {
+// sortCandidates 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个），
+// 同序内再按负载摊平、实测延迟与错误率做次级排序
+func sortCandidates(all []Candidate) {
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].ChOrder != all[j].ChOrder {
 			return all[i].ChOrder < all[j].ChOrder
-		}
-		ti, tj := all[i].Capability/4, all[j].Capability/4
-		if ti != tj {
-			return ti > tj
 		}
 		if all[i].Load != all[j].Load {
 			return all[i].Load < all[j].Load
@@ -382,23 +351,6 @@ func sortSmart(all []Candidate) {
 			return all[i].TTFT < all[j].TTFT
 		}
 		return all[i].ErrRate < all[j].ErrRate
-	})
-}
-
-// sortFast 服务商顺序最优先，之后速度优先，按 300ms 一档摊平
-func sortFast(all []Candidate) {
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].ChOrder != all[j].ChOrder {
-			return all[i].ChOrder < all[j].ChOrder
-		}
-		bi, bj := int(all[i].TTFT/300), int(all[j].TTFT/300)
-		if bi != bj {
-			return bi < bj
-		}
-		if all[i].Load != all[j].Load {
-			return all[i].Load < all[j].Load
-		}
-		return all[i].Capability > all[j].Capability
 	})
 }
 
@@ -535,37 +487,6 @@ func (r *Router) Close() {
 		close(r.stop)
 		_ = saveStatsAtomic(r.snapshot())
 	})
-}
-
-// tierToTTFT 依据 speed_tier 估算首 token 延迟（ms）
-func tierToTTFT(tier string) float64 {
-	switch tier {
-	case "ultra":
-		return 200
-	case "fast":
-		return 500
-	case "medium":
-		return 1200
-	case "slow":
-		return 3000
-	default:
-		return 1500
-	}
-}
-
-func tierToTPS(tier string) float64 {
-	switch tier {
-	case "ultra":
-		return 150
-	case "fast":
-		return 80
-	case "medium":
-		return 40
-	case "slow":
-		return 15
-	default:
-		return 50
-	}
 }
 
 // ContextRange 所有可用候选里「最小的上下文窗口」和「最小的单次输出」。

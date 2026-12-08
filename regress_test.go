@@ -21,13 +21,11 @@ func TestFailureCountsTowardTotal(t *testing.T) {
 	defer dead.Close()
 
 	cfg := &Config{
-		Port:      34567,
-		RouteMode: "auto-smart",
+		Port: 34567,
 		Channels: []Channel{{
 			Name: "d", BaseURL: dead.URL, APIKeys: []string{"k"},
 			Models: []string{"m"}, Enabled: true,
 		}},
-		Profiles: map[string]ModelProfile{"m": {Capability: 70, SpeedTier: "medium"}},
 	}
 	ts, router := newTestServer(t, cfg)
 	defer ts.Close()
@@ -51,7 +49,7 @@ func TestFailureCountsTowardTotal(t *testing.T) {
 // ${ENV} 占位不能落成明文；旧格式单 key（api_key）不能丢。
 func TestConfigRoundTripKeepsRawKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	raw := `{"port":34567,"route_mode":"auto-smart","channels":[` +
+	raw := `{"port":34567,"channels":[` +
 		`{"name":"env","base_url":"http://example.com","api_keys":["${MY_KEY}"],"models":["m1"],"enabled":true},` +
 		`{"name":"old","base_url":"http://example.com","api_key":"sk-old-single","models":["m2"],"enabled":true}]}`
 	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {

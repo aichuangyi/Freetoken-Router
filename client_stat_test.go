@@ -18,7 +18,7 @@ func TestClientRequestAccounting(t *testing.T) {
 	ts, rt := newTestServer(t, testConfig(up.URL))
 
 	// 1) 正常请求 → 客户端成功
-	if code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code != http.StatusOK {
+	if code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[]}`); code != http.StatusOK {
 		t.Fatalf("期望 200，实际 %d %s", code, body)
 	}
 	// 2) 不存在的模型 → 客户端失败（404），上游零尝试
@@ -30,7 +30,7 @@ func TestClientRequestAccounting(t *testing.T) {
 		rt.reportFailure(key)
 		rt.reportFailure(key) // 连续 2 次失败起进入冷却
 	}
-	if code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code != http.StatusServiceUnavailable {
+	if code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[]}`); code != http.StatusServiceUnavailable {
 		t.Fatalf("期望 503，实际 %d %s", code, body)
 	}
 

@@ -39,7 +39,7 @@ func TestModelsEndpointExposesSingleGatewayModel(t *testing.T) {
 		t.Fatalf("清单应只有 %q，实际 %+v", GatewayModelID, out.Data)
 	}
 
-	// 客户端用唯一入口模型发请求，实际走哪家由网关按 route_mode 决定
+	// 客户端用唯一入口模型发请求，实际走哪家由网关按服务商顺序决定
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"freetoken-auto","messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

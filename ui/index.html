@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeToken Router</title>
-<link rel="stylesheet" href="/ui/style.css?v=0.5.27">
+<link rel="stylesheet" href="/ui/style.css?v=0.5.28">
 </head>
 <body>
 <div class="app">
@@ -37,7 +37,7 @@
     <header class="topbar">
       <div class="page-title" id="pageTitle">Console</div>
       <div class="top-right">
-        <span class="pill" id="routePill"></span>
+        <span class="pill" id="uiErr" hidden></span>
       </div>
     </header>
 
@@ -154,16 +154,6 @@
           </label>
         </div>
 
-        <h2 data-i18n="settings.routeMode">路由模式</h2>
-        <div class="grid-3">
-          <label class="span-all" id="routeModeBlock"><span data-i18n="settings.routeModeSelect">当前模式</span>
-            <select id="cfgRouteMode">
-              <option value="auto-smart">auto-smart</option>
-              <option value="auto-balance">auto-balance</option>
-              <option value="auto-fast">auto-fast</option>
-            </select>
-          </label>
-        </div>
         <div class="client-entry" id="clientEntry"></div>
 
         <h2 data-i18n="settings.service">服务</h2>
@@ -188,6 +178,6 @@
     </div>
   </main>
 </div>
-<script src="/ui/app.js?v=0.5.27"></script>
+<script src="/ui/app.js?v=0.5.28"></script>
 </body>
 </html>

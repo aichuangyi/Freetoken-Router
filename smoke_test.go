@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// 冒烟测试：用本地 mock 上游把三档路由、故障转移与流式转发端到端跑一遍。
+// 冒烟测试：用本地 mock 上游把顺序路由、故障转移与流式转发端到端跑一遍。
 // 与 tools/smoke.py 等价，但不依赖本机 Python，`go test -run TestSmoke -v` 即可。
 
 const (
@@ -68,25 +68,19 @@ func deadUpstream(t *testing.T) *httptest.Server {
 	return up
 }
 
-func smokeConfig(upURL, deadURL, mode string) *Config {
+func smokeConfig(upURL, deadURL string) *Config {
 	chs := []Channel{
 		{Name: "up", BaseURL: upURL, APIKeys: []string{"GOOD_KEY"}, Models: []string{"strong-m", "fast-m"}, Enabled: true},
 	}
 	if deadURL != "" {
-		// dead-m 能力分最高，理论上会被优先选中，但上游 500 → 必须落到 up 渠道
+		// dead 排在列表第一位：顺序路由必须先试它，上游 500 → 必须落到 up 渠道
 		chs = append([]Channel{
 			{Name: "dead", BaseURL: deadURL, APIKeys: []string{"GOOD_KEY"}, Models: []string{"dead-m"}, Enabled: true},
 		}, chs...)
 	}
 	return &Config{
-		Port:      34567,
-		RouteMode: mode,
-		Channels:  chs,
-		Profiles: map[string]ModelProfile{
-			"strong-m": {Capability: 95, SpeedTier: "slow"},
-			"fast-m":   {Capability: 60, SpeedTier: "ultra"},
-			"dead-m":   {Capability: 99, SpeedTier: "ultra"},
-		},
+		Port:     34567,
+		Channels: chs,
 	}
 }
 
@@ -105,34 +99,22 @@ func smokeRun(t *testing.T, cfg *Config, model, prompt string, stream bool) (int
 	return postChat(t, ts, smokeBody(model, prompt, stream))
 }
 
-// TestSmokeRouting 覆盖三档路由的选择结果。
-func TestSmokeRouting(t *testing.T) {
+// TestSmokeOrder 入口模型按服务商顺序选择：列表里第一个模型先被调用。
+func TestSmokeOrder(t *testing.T) {
 	up := mockUpstream(t)
-	cases := []struct {
-		name, mode, prompt, want string
-	}{
-		{"smart复杂", "auto-smart", smokeComplexPrompt, "strong-m"},
-		{"fast简单", "auto-fast", smokeSimplePrompt, "fast-m"},
-		{"balance简单", "auto-balance", smokeSimplePrompt, "fast-m"},
-		{"balance复杂", "auto-balance", smokeComplexPrompt, "strong-m"},
+	code, body := smokeRun(t, smokeConfig(up.URL, ""), "freetoken-auto", smokeComplexPrompt, false)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", code, body)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			code, body := smokeRun(t, smokeConfig(up.URL, "", c.mode), "auto", c.prompt, false)
-			if code != http.StatusOK {
-				t.Fatalf("status = %d, body = %s", code, body)
-			}
-			if !strings.Contains(body, fmt.Sprintf(`"model":%q`, c.want)) {
-				t.Fatalf("mode %s 期望由 %s 服务，实际返回 %s", c.mode, c.want, body)
-			}
-		})
+	if !strings.Contains(body, `"model":"strong-m"`) {
+		t.Fatalf("期望由 strong-m（列表第一个模型）服务，实际 %s", body)
 	}
 }
 
-// TestSmokeExplicitModel 指定模型时不走分类器。
+// TestSmokeExplicitModel 指定具体模型名时直连该模型。
 func TestSmokeExplicitModel(t *testing.T) {
 	up := mockUpstream(t)
-	code, body := smokeRun(t, smokeConfig(up.URL, "", "auto-smart"), "fast-m", smokeComplexPrompt, false)
+	code, body := smokeRun(t, smokeConfig(up.URL, ""), "fast-m", smokeComplexPrompt, false)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
@@ -144,7 +126,7 @@ func TestSmokeExplicitModel(t *testing.T) {
 // TestSmokeStream 流式请求应原样透传 SSE。
 func TestSmokeStream(t *testing.T) {
 	up := mockUpstream(t)
-	code, body := smokeRun(t, smokeConfig(up.URL, "", "auto-fast"), "auto", smokeSimplePrompt, true)
+	code, body := smokeRun(t, smokeConfig(up.URL, ""), "freetoken-auto", smokeSimplePrompt, true)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
@@ -157,7 +139,7 @@ func TestSmokeStream(t *testing.T) {
 func TestSmokeFailover(t *testing.T) {
 	up := mockUpstream(t)
 	dead := deadUpstream(t)
-	code, body := smokeRun(t, smokeConfig(up.URL, dead.URL, "auto-smart"), "auto", smokeComplexPrompt, false)
+	code, body := smokeRun(t, smokeConfig(up.URL, dead.URL), "freetoken-auto", smokeComplexPrompt, false)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}

@@ -118,17 +118,17 @@ func TestSelectModelSkipsTooSmallCandidate(t *testing.T) {
 	cfg.Channels[1].SetLimits("m2", ModelLimits{Context: 200000})
 
 	big := strings.Repeat("a", 160000) // ≈ 40000 tokens
-	req := chatFromJSON(t, `{"model":"auto-smart","messages":[{"role":"user","content":"`+big+`"}]}`)
+	req := chatFromJSON(t, `{"model":"freetoken-auto","messages":[{"role":"user","content":"`+big+`"}]}`)
 	if req.NeedTokens() <= 8000 {
 		t.Fatalf("测试数据太小：need=%d", req.NeedTokens())
 	}
-	cands := router.selectModel("auto-smart", &req)
+	cands := router.selectModel(&req)
 	if len(cands) != 1 || cands[0].Model != "m2" {
 		t.Fatalf("应只剩 m2，实际 %d 个: %+v", len(cands), cands)
 	}
 	// 小请求两个候选都该在
 	small := chatFromJSON(t, `{"messages":[{"role":"user","content":"hi"}]}`)
-	if got := len(router.selectModel("auto-smart", &small)); got != 2 {
+	if got := len(router.selectModel(&small)); got != 2 {
 		t.Fatalf("小请求应有两个候选，实际 %d", got)
 	}
 }
@@ -140,7 +140,7 @@ func TestHandleChatTooLargeReturns400(t *testing.T) {
 	cfg.Channels[1].ModelLimits = map[string]ModelLimits{"m2": {Context: 4000}}
 	ts, _ := newTestServer(t, cfg)
 	big := strings.Repeat("a", 160000)
-	code, body := postChat(t, ts, `{"model":"auto-smart","messages":[{"role":"user","content":"`+big+`"}]}`)
+	code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[{"role":"user","content":"`+big+`"}]}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("status=%d want 400: %s", code, body)
 	}

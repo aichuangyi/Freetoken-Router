@@ -27,19 +27,11 @@ func loadConfigFile(path string) (*Config, error) {
 	if cfg.Port == 0 {
 		cfg.Port = 34567
 	}
-	if cfg.Profiles == nil {
-		cfg.Profiles = map[string]ModelProfile{}
-	}
 	if cfg.Language != "en" {
 		cfg.Language = "zh"
 	}
 	if cfg.Theme != "light" {
 		cfg.Theme = "dark"
-	}
-	switch cfg.RouteMode {
-	case "auto-smart", "auto-balance", "auto-fast":
-	default:
-		cfg.RouteMode = "auto-smart"
 	}
 	for i := range cfg.Channels {
 		ch := &cfg.Channels[i]

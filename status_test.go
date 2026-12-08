@@ -17,14 +17,12 @@ func TestStatusQuotaView(t *testing.T) {
 	defer up.Close()
 
 	cfg := &Config{
-		Port:      34567,
-		RouteMode: "auto-smart",
+		Port: 34567,
 		Channels: []Channel{{
 			Name: "q", BaseURL: up.URL, APIKeys: []string{"k1"},
 			Models: []string{"m"}, Enabled: true,
 			RPD: 1000, RPM: 60, TPM: 5000, TPD: 4000,
 		}},
-		Profiles: map[string]ModelProfile{"m": {Capability: 70, SpeedTier: "medium"}},
 	}
 	// 只需要 /api/status + 一个成功请求，自己拼 mux：newTestServer 只挂了 /chat
 	stats := &StatsFile{Models: map[string]*ModelStats{}, Keys: map[string]*KeyStats{}}

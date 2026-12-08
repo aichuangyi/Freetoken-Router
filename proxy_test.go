@@ -39,10 +39,6 @@ func testConfig(baseURL string) *Config {
 			{Name: "a", BaseURL: baseURL, APIKeys: []string{"k1"}, Models: []string{"m1"}, Enabled: true},
 			{Name: "b", BaseURL: baseURL, APIKeys: []string{"k2"}, Models: []string{"m2"}, Enabled: true},
 		},
-		Profiles: map[string]ModelProfile{
-			"m1": {Capability: 90, SpeedTier: "fast"},
-			"m2": {Capability: 80, SpeedTier: "fast"},
-		},
 	}
 }
 
@@ -62,7 +58,7 @@ func TestFailoverOn429(t *testing.T) {
 	defer up.Close()
 
 	ts, _ := newTestServer(t, testConfig(up.URL))
-	code, body := postChat(t, ts, `{"model":"auto-smart","messages":[{"role":"user","content":"hi"}]}`)
+	code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[{"role":"user","content":"hi"}]}`)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
@@ -87,10 +83,9 @@ func TestSingleKeyDoesNotRetryItself(t *testing.T) {
 			Name: "a", BaseURL: up.URL, APIKey: "k1",
 			Models: []string{"m1"}, Enabled: true,
 		}},
-		Profiles: map[string]ModelProfile{"m1": {Capability: 80}},
 	}
 	ts, _ := newTestServer(t, cfg)
-	if code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code == http.StatusOK {
+	if code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[]}`); code == http.StatusOK {
 		t.Fatalf("401 不该被当成成功，body = %s", body)
 	}
 	if got := atomic.LoadInt32(&calls); got != 1 {
@@ -180,7 +175,7 @@ func TestFailoverOnStreamErrorFrame(t *testing.T) {
 	defer up.Close()
 
 	ts, _ := newTestServer(t, testConfig(up.URL))
-	code, body := postChat(t, ts, `{"model":"auto-smart","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	code, body := postChat(t, ts, `{"model":"freetoken-auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
@@ -204,7 +199,7 @@ func TestClientErrorNotRetried(t *testing.T) {
 	defer up.Close()
 
 	ts, _ := newTestServer(t, testConfig(up.URL))
-	code, body := postChat(t, ts, `{"model":"auto-smart","messages":[{"role":"user","content":"hi"}]}`)
+	code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[{"role":"user","content":"hi"}]}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
@@ -261,14 +256,13 @@ func TestDailyQuotaExhausted(t *testing.T) {
 			Name: "a", BaseURL: up.URL, APIKeys: []string{"k1"},
 			Models: []string{"m1"}, Enabled: true, RPD: 1,
 		}},
-		Profiles: map[string]ModelProfile{"m1": {Capability: 80}},
 	}
 	ts, _ := newTestServer(t, cfg)
 
-	if code, body := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code != http.StatusOK {
+	if code, body := postChat(t, ts, `{"model":"freetoken-auto","messages":[]}`); code != http.StatusOK {
 		t.Fatalf("first request: %d %s", code, body)
 	}
-	if code, _ := postChat(t, ts, `{"model":"auto-smart","messages":[]}`); code != http.StatusServiceUnavailable {
+	if code, _ := postChat(t, ts, `{"model":"freetoken-auto","messages":[]}`); code != http.StatusServiceUnavailable {
 		t.Fatalf("second request: status = %d, want 503", code)
 	}
 	if got := atomic.LoadInt32(&calls); got != 1 {

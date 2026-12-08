@@ -148,7 +148,7 @@ func printBanner(cfg *Config) {
 	} else {
 		log.Println("  鉴权:     未开启（仅建议本机使用）")
 	}
-	log.Println("  路由模式: auto-smart / auto-balance / auto-fast")
+	log.Println("  路由: 按服务商顺序选择（额度用完/故障自动降级到下一个）")
 	log.Println("  热重载:   config.json 修改后自动生效")
 	log.Println("  日志:     " + logFileName)
 	log.Println("========================================")
