@@ -570,10 +570,11 @@ function renderProviderDetail() {
       <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
     </div>
 
-    <h4>${t('providers.models')} <button class="small pv-fetch">${t('discover.fetch')}</button></h4>
-    <div class="row">
+    <div class="row pv-models-row">
+      <span class="pv-models-label">${t('providers.models')}</span>
       <input id="pvModelInput" placeholder="${esc(t('providers.modelInputPh'))}">
       <button class="small pv-madd">${t('providers.modelAdd')}</button>
+      <button class="small pv-fetch">${t('discover.fetch')}</button>
     </div>
     ${models.length
       ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
