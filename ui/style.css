@@ -189,9 +189,16 @@ h2 .hint { text-transform: none; letter-spacing: 0; }
 
 .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 16px; }
 
-.client-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; font-size: 12.5px; color: var(--muted); }
+/* 客户端入口：访问范围下面的一块说明，逐行竖排（标题一行，每项一行），
+   窄窗口下每项内部也允许折行，绝不出横向滚动条 */
+.client-entry {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 7px;
+  margin: 4px 0 16px; padding: 10px 12px; max-width: 100%;
+  font-size: 12.5px; color: var(--muted);
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+}
 .client-entry .ce-title { color: var(--text); font-weight: 600; }
-.client-entry .ce-item { display: inline-flex; align-items: center; gap: 6px; }
+.client-entry .ce-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 100%; min-width: 0; }
 .client-entry code { background: var(--code-bg); color: var(--code-text); padding: 2px 7px; border-radius: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 
 .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
