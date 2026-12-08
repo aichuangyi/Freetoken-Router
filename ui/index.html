@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeToken Router</title>
-<link rel="stylesheet" href="/ui/style.css?v=0.5.32">
+<link rel="stylesheet" href="/ui/style.css?v=0.5.33">
 </head>
 <body>
 <div class="app">
@@ -158,7 +158,12 @@
 
         <h2 data-i18n="settings.service">服务</h2>
         <div class="grid-3">
-          <label><span data-i18n="settings.listen">监听地址</span><input id="cfgListen" type="text"></label>
+          <label><span data-i18n="settings.listen">访问范围</span>
+            <select id="cfgListen">
+              <option value="127.0.0.1" data-i18n="settings.listenLocal">仅本机</option>
+              <option value="0.0.0.0" data-i18n="settings.listenLan">局域网其他设备也能访问</option>
+            </select>
+          </label>
           <label><span data-i18n="settings.port">端口</span><input id="cfgPort" type="number"></label>
           <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span>
             <span class="token-line"><input id="cfgToken" type="text"><button type="button" class="cp" id="tokenRandom" data-i18n="settings.tokenRandom">随机</button></span>
@@ -168,7 +173,7 @@
             <span class="hint-row"><span data-i18n="settings.uiTokenHint"></span></span>
           </div>
         </div>
-        <div class="hint-row"><span data-i18n="settings.listenHint"></span></div>
+        <div class="hint-row" id="listenHint" hidden><span data-i18n="settings.listenHint"></span></div>
         <div id="tokenHint" class="hint-row" hidden>
           <span data-i18n="settings.tokenHint"></span>
           <button type="button" class="cp" id="tokenCopy" data-i18n="foot.copy">复制</button>
@@ -184,6 +189,6 @@
     </div>
   </main>
 </div>
-<script src="/ui/app.js?v=0.5.32"></script>
+<script src="/ui/app.js?v=0.5.33"></script>
 </body>
 </html>

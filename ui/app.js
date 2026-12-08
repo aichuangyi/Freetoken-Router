@@ -29,9 +29,12 @@ const I18N = {
   'console.channels': '服务商',
     'settings.clientEntry': '客户端这样填',
     'settings.clientAddr': '地址',
-    'settings.clientLan': '局域网其他终端用',
+    'settings.clientLan': '其他电脑用（地址 + Key）',
+    'settings.clientLanMissing': '没探测到本机局域网地址，其他电脑请先用 ipconfig 查本机 IPv4 再拼 http://IP:端口/v1',
+    'settings.clientLanPending': '还没保存：点「保存并热重载」后，这里会显示其他电脑要填的「地址 + Key」',
     'settings.clientModel': '模型',
     'settings.clientKey': 'Key 随意填（未设访问令牌时）',
+    'settings.clientKeyLan': '上面那串粘到客户端：空格前是地址、空格后是 Key',
     'stat.requests': '总请求', 'stat.requestsHint': '累计（含失败）',
     'stat.daySuccess': '当日请求', 'stat.daySuccessHint': '今日累计（含失败）',
     'stat.okFail': '成功 {ok} · 失败 {fail}',
@@ -62,12 +65,14 @@ const I18N = {
     'logs.loading': '加载中…', 'logs.empty': '(日志为空)', 'logs.failed': '读取失败：',
     'settings.appearance': '外观', 'settings.language': '界面语言', 'settings.theme': '主题',
     'theme.dark': '暗色', 'theme.light': '亮色',
-    'settings.service': '服务', 'settings.listen': '监听地址', 'settings.port': '端口',
+    'settings.service': '服务', 'settings.listen': '访问范围', 'settings.port': '端口',
+    'settings.listenLocal': '仅本机', 'settings.listenLan': '局域网其他设备也能访问',
+    'settings.listenCustom': '配置里设的：{v}',
     'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '管理口令（可选）', 'settings.uiTokenPh': '只保存在本浏览器',
     'settings.uiTokenHint': '只有从局域网其他设备打开本界面时才需要填：填访问令牌（或另设的 admin_token）才能改配置。本机打开不需要。',
     'settings.tokenRandom': '随机',
-    'settings.listenHint': '监听地址填 127.0.0.1 只有本机能用；要局域网其他设备访问就填 0.0.0.0（此时必须设访问令牌）。',
+    'settings.listenHint': '选局域网后，Windows 首次可能弹防火墙提示，要允许「专用网络」，否则别的电脑连不上。',
     'settings.tokenHint': '局域网共享：其他电脑的客户端软件里，把「API Key」框填成这个值即可，客户端会自动带请求头，你不用手写',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
@@ -129,9 +134,12 @@ const I18N = {
     'console.channels': 'Providers',
     'settings.clientEntry': 'Fill in your client:',
     'settings.clientAddr': 'Base URL',
-    'settings.clientLan': 'Other devices on LAN',
+    'settings.clientLan': 'Other devices (address + key)',
+    'settings.clientLanMissing': 'No LAN address detected — run ipconfig on this machine and use http://IP:port/v1',
+    'settings.clientLanPending': 'Not saved yet: click “Save and hot reload” and the address + key for other devices will appear here',
     'settings.clientModel': 'Model',
     'settings.clientKey': 'Any key (no token set)',
+    'settings.clientKeyLan': 'Paste that into the client: URL before the space, key after',
     'stat.requests': 'Total requests', 'stat.requestsHint': 'all time, incl. failures',
     'stat.daySuccess': 'Requests today', 'stat.daySuccessHint': 'today, incl. failures',
     'stat.okFail': '{ok} ok · {fail} failed',
@@ -163,12 +171,14 @@ const I18N = {
     'logs.loading': 'Loading…', 'logs.empty': '(log is empty)', 'logs.failed': 'Failed to read: ',
     'settings.appearance': 'Appearance', 'settings.language': 'Language', 'settings.theme': 'Theme',
     'theme.dark': 'Dark', 'theme.light': 'Light',
-    'settings.service': 'Service', 'settings.listen': 'Listen address', 'settings.port': 'Port',
+    'settings.service': 'Service', 'settings.listen': 'Access scope', 'settings.port': 'Port',
+    'settings.listenLocal': 'This machine only', 'settings.listenLan': 'Other LAN devices too',
+    'settings.listenCustom': 'from config: {v}',
     'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
     'settings.uiToken': 'Admin password (optional)', 'settings.uiTokenPh': 'stored in this browser only',
     'settings.uiTokenHint': 'Only needed when you open this UI from another device on the LAN: enter the access token (or a separate admin_token) to edit settings. Not needed on this machine.',
     'settings.tokenRandom': 'Random',
-    'settings.listenHint': '127.0.0.1 = this machine only. Use 0.0.0.0 to let other LAN devices connect (an access token is then required).',
+    'settings.listenHint': 'On first LAN start Windows may ask about the firewall — allow Private networks, otherwise other devices cannot connect.',
     'settings.tokenHint': 'LAN sharing: paste this value into the API Key box of the client app on other PCs — the app sends the header itself',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
@@ -934,24 +944,50 @@ function isWildcardListen(listen) {
   return !h || h === '0.0.0.0' || h === '::';
 }
 
+// 8 位大小写字母 + 数字：crypto.getRandomValues 不可用时退回 Math.random
+function randomToken() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  const buf = new Uint32Array(8);
+  if (window.crypto && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
+  } else {
+    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
 // 设置页里直接写清客户端怎么填，省得用户猜该选哪个模型。
-// 每个地址旁挂复制按钮，复制的就是界面显示的那串（看到的 = 复制的）；
-// 监听通配地址时额外给一条局域网地址——回环监听下局域网访问不通，不展示。
+// 每个地址旁挂复制按钮，复制的就是界面显示的那串（看到的 = 复制的）。
+// 局域网模式给的是「地址 key」一整串：其他电脑一次粘贴就齐了，空格前是 Base URL、空格后是 Key。
 function renderClientEntry() {
   const el = $('clientEntry');
   if (!el) return;
+  const lan = isWildcardListen($('cfgListen') ? $('cfgListen').value : '');
   const port = (($('cfgPort') && $('cfgPort').value) || '34567').trim();
-  const lanIp = isWildcardListen($('cfgListen') ? $('cfgListen').value : '')
-    ? ((state.config && state.config.lan_ip) || '') : '';
-  const lanUrl = lanIp ? `http://${lanIp}:${port}/v1` : '';
-  const item = (label, codeHtml, copyable) => `<span class="ce-item"><span>${esc(label)}</span>${codeHtml}`
+  const key = (($('cfgToken') && $('cfgToken').value) || '').trim();
+  const item = (label, body, copyable) => `<span class="ce-item"><span>${esc(label)}</span>${body}`
     + (copyable ? `<button class="cp" type="button">${esc(t('foot.copy'))}</button>` : '')
     + `</span>`;
-  el.innerHTML = `<span class="ce-title">${esc(t('settings.clientEntry'))}</span>`
-    + item(t('settings.clientAddr'), `<code>${esc(clientBaseURL())}</code>`, true)
-    + (lanUrl ? item(t('settings.clientLan'), `<code>${esc(lanUrl)}</code>`, true) : '')
-    + item(t('settings.clientModel'), `<code>${esc(GATEWAY_MODEL)}</code>`, true)
-    + `<span class="ce-item">${esc(t('settings.clientKey'))}</span>`;
+  let html = `<span class="ce-title">${esc(t('settings.clientEntry'))}</span>`
+    + item(t('settings.clientAddr'), `<code>${esc(clientBaseURL())}</code>`, true);
+  if (lan) {
+    // lan_ip 由后端在「已生效的通配监听」下探测返回：没保存过就是空，
+    // 这时不能喊「没探测到」，得说清是还没生效，别让用户去查 ipconfig。
+    const saved = !!(state.config && isWildcardListen(state.config.listen));
+    const ip = saved ? ((state.config && state.config.lan_ip) || '') : '';
+    if (ip) {
+      const url = `http://${ip}:${port}/v1`;
+      // 局域网必须设令牌（后端强制），所以这里一定有 key；没有就先只显示地址，别拼个假的
+      html += item(t('settings.clientLan'), `<code>${esc(key ? `${url} ${key}` : url)}</code>`, true);
+    } else {
+      html += `<span class="ce-item"><span>${esc(t(saved ? 'settings.clientLanMissing' : 'settings.clientLanPending'))}</span></span>`;
+    }
+  }
+  html += item(t('settings.clientModel'), `<code>${esc(GATEWAY_MODEL)}</code>`, true)
+    + `<span class="ce-item">${esc(t(lan ? 'settings.clientKeyLan' : 'settings.clientKey'))}</span>`;
+  el.innerHTML = html;
 }
 
 // 客户端入口的复制按钮：复制按钮旁 code 里的文本，与界面所见完全一致
@@ -967,7 +1003,7 @@ $('clientEntry').addEventListener('click', (e) => {
 async function loadConfig() {
   const cfg = await api('/api/config');
   state.config = cfg;
-  $('cfgListen').value = cfg.listen || '127.0.0.1';
+  setListenValue(cfg.listen);
   $('cfgPort').value = cfg.port || 34567;
   $('cfgToken').value = cfg.auth_token || '';
   $('tokenHint').hidden = !cfg.auth_token;
@@ -1057,18 +1093,10 @@ document.querySelectorAll('[data-theme-set]').forEach((b) => {
 $('footCopy').addEventListener('click', () => copyText($('footEndpoint').textContent.trim(), $('footCopy')));
 $('tokenCopy').addEventListener('click', () => copyText($('cfgToken').value.trim(), $('tokenCopy')));
 
-// 随机生成 8 位字母数字访问令牌：crypto.getRandomValues 不可用时退回 Math.random
+// 随机生成 8 位字母数字访问令牌
 $('tokenRandom').addEventListener('click', () => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  const buf = new Uint32Array(8);
-  if (window.crypto && crypto.getRandomValues) {
-    crypto.getRandomValues(buf);
-    for (let i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
-  } else {
-    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  $('cfgToken').value = out;
+  $('cfgToken').value = randomToken();
+  renderClientEntry();
 });
 
 // 管理口令只在「从局域网其他设备打开本界面」时有意义：本机访问管理接口免口令，
@@ -1079,8 +1107,37 @@ function refreshUiTokenRow() {
   $('uiTokenRow').hidden = local;
 }
 refreshUiTokenRow();
-$('cfgListen').addEventListener('input', renderClientEntry);
+
+// 下拉只有「仅本机 / 局域网」两项，但配置里可能是手改的别的地址（比如指定网卡 IP）：
+// 这种情况补一个选项原样显示，绝不擅自把用户的配置改写成本机。
+function setListenValue(v) {
+  const sel = $('cfgListen');
+  const val = String(v || '').trim() || '127.0.0.1';
+  if (![...sel.options].some((o) => o.value === val)) {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = t('settings.listenCustom', { v: val });
+    sel.appendChild(o);
+  }
+  sel.value = val;
+  refreshListenHint();
+}
+
+// 选了局域网才提示防火墙：这是真的会拦人的一步
+function refreshListenHint() {
+  $('listenHint').hidden = !isWildcardListen($('cfgListen').value);
+}
+
+// 切到局域网：没有令牌就当场生成一个（后端不给没有令牌的局域网监听放行）
+$('cfgListen').addEventListener('change', () => {
+  if (isWildcardListen($('cfgListen').value) && !$('cfgToken').value.trim()) {
+    $('cfgToken').value = randomToken();
+  }
+  refreshListenHint();
+  renderClientEntry();
+});
 $('cfgPort').addEventListener('input', renderClientEntry);
+$('cfgToken').addEventListener('input', renderClientEntry);
 
 $('cfgUiToken').addEventListener('input', () => {
   // 界面令牌只存在本浏览器，不写回 config.json
