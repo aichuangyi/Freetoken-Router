@@ -394,9 +394,23 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.router.maybeReload()
+		data := s.router.ConfigJSON()
+		// 附加本机局域网地址：仅当监听通配地址时才有意义（回环监听下
+		// 局域网访问根本不通，展示假地址是误导）。探测不到就不加该字段。
+		if isWildcardListen(s.router.Config().Listen) {
+			if ip := lanIPv4(); ip != "" {
+				var m map[string]json.RawMessage
+				if json.Unmarshal(data, &m) == nil {
+					m["lan_ip"] = json.RawMessage(`"` + ip + `"`)
+					if b, err := json.Marshal(m); err == nil {
+						data = b
+					}
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(s.router.ConfigJSON())
+		_, _ = w.Write(data)
 	case http.MethodPost:
 		if !s.adminAuthorized(r) {
 			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")

@@ -29,6 +29,7 @@ const I18N = {
   'console.channels': '服务商',
     'settings.clientEntry': '客户端这样填',
     'settings.clientAddr': '地址',
+    'settings.clientLan': '局域网其他终端用',
     'settings.clientModel': '模型',
     'settings.clientKey': 'Key 随意填（未设访问令牌时）',
     'stat.requests': '总请求', 'stat.requestsHint': '累计（含失败）',
@@ -125,6 +126,7 @@ const I18N = {
     'console.channels': 'Providers',
     'settings.clientEntry': 'Fill in your client:',
     'settings.clientAddr': 'Base URL',
+    'settings.clientLan': 'Other devices on LAN',
     'settings.clientModel': 'Model',
     'settings.clientKey': 'Any key (no token set)',
     'stat.requests': 'Total requests', 'stat.requestsHint': 'all time, incl. failures',
@@ -920,15 +922,39 @@ function clientBaseURL() {
   return `http://${host}:${port}/v1`;
 }
 
-// 设置页里直接写清客户端怎么填，省得用户猜该选哪个模型
+// 与 Go 侧 isWildcardListen 同口径：通配监听时局域网其他终端才可能访问到本机
+function isWildcardListen(listen) {
+  const h = String(listen || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  return !h || h === '0.0.0.0' || h === '::';
+}
+
+// 设置页里直接写清客户端怎么填，省得用户猜该选哪个模型。
+// 每个地址旁挂复制按钮，复制的就是界面显示的那串（看到的 = 复制的）；
+// 监听通配地址时额外给一条局域网地址——回环监听下局域网访问不通，不展示。
 function renderClientEntry() {
   const el = $('clientEntry');
   if (!el) return;
+  const port = (($('cfgPort') && $('cfgPort').value) || '34567').trim();
+  const lanIp = isWildcardListen($('cfgListen') ? $('cfgListen').value : '')
+    ? ((state.config && state.config.lan_ip) || '') : '';
+  const lanUrl = lanIp ? `http://${lanIp}:${port}/v1` : '';
+  const item = (label, codeHtml, copyable) => `<span class="ce-item"><span>${esc(label)}</span>${codeHtml}`
+    + (copyable ? `<button class="cp" type="button">${esc(t('foot.copy'))}</button>` : '')
+    + `</span>`;
   el.innerHTML = `<span class="ce-title">${esc(t('settings.clientEntry'))}</span>`
-    + `<span class="ce-item"><span>${esc(t('settings.clientAddr'))}</span><code>${esc(clientBaseURL())}</code></span>`
-    + `<span class="ce-item"><span>${esc(t('settings.clientModel'))}</span><code>${esc(GATEWAY_MODEL)}</code></span>`
+    + item(t('settings.clientAddr'), `<code>${esc(clientBaseURL())}</code>`, true)
+    + (lanUrl ? item(t('settings.clientLan'), `<code>${esc(lanUrl)}</code>`, true) : '')
+    + item(t('settings.clientModel'), `<code>${esc(GATEWAY_MODEL)}</code>`, true)
     + `<span class="ce-item">${esc(t('settings.clientKey'))}</span>`;
 }
+
+// 客户端入口的复制按钮：复制按钮旁 code 里的文本，与界面所见完全一致
+$('clientEntry').addEventListener('click', (e) => {
+  const b = e.target.closest('.cp');
+  if (!b) return;
+  const code = b.parentElement.querySelector('code');
+  if (code) copyText(code.textContent.trim(), b);
+})
 
 /* ---------------- Settings ---------------- */
 
@@ -991,6 +1017,7 @@ async function saveConfig() {
     $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
     $('tokenHint').hidden = !(cfg.auth_token || '');
     await loadStatus();
+    await loadConfig(); // 重新拉配置：listen 改成通配后，客户端入口要跟着出局域网地址
   } catch (e) {
     $('cfgMsg').innerHTML = `<span class="badge err">${t('settings.saveFailed')}${esc(e.message)}</span>`;
   }
