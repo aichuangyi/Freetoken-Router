@@ -335,8 +335,10 @@ button.danger { color: var(--red); border-color: rgba(255, 107, 107, .35); }
 }
 
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
-/* 路由模式那一项占满整行：选项文字里带着说明，不能被挤窄截断 */
-.grid-3 label.span-all { grid-column: 1 / -1; }
+/* 管理口令那一行占满整行：说明文字不能被挤窄截断 */
+.grid-3 label.span-all, #uiTokenRow { grid-column: 1 / -1; }
+.token-line { display: flex; align-items: center; gap: 6px; }
+.token-line input { flex: 1 1 auto; min-width: 0; }
 
 .cfg-channel {
   background: var(--panel);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeToken Router</title>
-<link rel="stylesheet" href="/ui/style.css?v=0.5.31">
+<link rel="stylesheet" href="/ui/style.css?v=0.5.32">
 </head>
 <body>
 <div class="app">
@@ -158,11 +158,17 @@
 
         <h2 data-i18n="settings.service">服务</h2>
         <div class="grid-3">
-          <label><span data-i18n="settings.listen">监听地址</span><input id="cfgListen"></label>
+          <label><span data-i18n="settings.listen">监听地址</span><input id="cfgListen" type="text"></label>
           <label><span data-i18n="settings.port">端口</span><input id="cfgPort" type="number"></label>
-          <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span><input id="cfgToken"></label>
-          <label><span data-i18n="settings.uiToken">界面令牌（远程访问时填 auth_token）</span><input id="cfgUiToken" type="password" data-i18n-ph="settings.uiTokenPh" placeholder="只保存在本浏览器"></label>
+          <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span>
+            <span class="token-line"><input id="cfgToken" type="text"><button type="button" class="cp" id="tokenRandom" data-i18n="settings.tokenRandom">随机</button></span>
+          </label>
+          <div id="uiTokenRow" class="span-all" hidden>
+            <label><span data-i18n="settings.uiToken">管理口令（可选）</span><input id="cfgUiToken" type="password" data-i18n-ph="settings.uiTokenPh" placeholder="只保存在本浏览器"></label>
+            <span class="hint-row"><span data-i18n="settings.uiTokenHint"></span></span>
+          </div>
         </div>
+        <div class="hint-row"><span data-i18n="settings.listenHint"></span></div>
         <div id="tokenHint" class="hint-row" hidden>
           <span data-i18n="settings.tokenHint"></span>
           <button type="button" class="cp" id="tokenCopy" data-i18n="foot.copy">复制</button>
@@ -178,6 +184,6 @@
     </div>
   </main>
 </div>
-<script src="/ui/app.js?v=0.5.31"></script>
+<script src="/ui/app.js?v=0.5.32"></script>
 </body>
 </html>

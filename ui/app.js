@@ -64,7 +64,10 @@ const I18N = {
     'theme.dark': '暗色', 'theme.light': '亮色',
     'settings.service': '服务', 'settings.listen': '监听地址', 'settings.port': '端口',
     'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
-    'settings.uiToken': '界面令牌（远程访问时填 auth_token）', 'settings.uiTokenPh': '只保存在本浏览器',
+    'settings.uiToken': '管理口令（可选）', 'settings.uiTokenPh': '只保存在本浏览器',
+    'settings.uiTokenHint': '只有从局域网其他设备打开本界面时才需要填：填访问令牌（或另设的 admin_token）才能改配置。本机打开不需要。',
+    'settings.tokenRandom': '随机',
+    'settings.listenHint': '监听地址填 127.0.0.1 只有本机能用；要局域网其他设备访问就填 0.0.0.0（此时必须设访问令牌）。',
     'settings.tokenHint': '局域网共享：其他电脑的客户端软件里，把「API Key」框填成这个值即可，客户端会自动带请求头，你不用手写',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
@@ -162,7 +165,10 @@ const I18N = {
     'theme.dark': 'Dark', 'theme.light': 'Light',
     'settings.service': 'Service', 'settings.listen': 'Listen address', 'settings.port': 'Port',
     'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
-    'settings.uiToken': 'UI token (fill auth_token for remote access)', 'settings.uiTokenPh': 'stored in this browser only',
+    'settings.uiToken': 'Admin password (optional)', 'settings.uiTokenPh': 'stored in this browser only',
+    'settings.uiTokenHint': 'Only needed when you open this UI from another device on the LAN: enter the access token (or a separate admin_token) to edit settings. Not needed on this machine.',
+    'settings.tokenRandom': 'Random',
+    'settings.listenHint': '127.0.0.1 = this machine only. Use 0.0.0.0 to let other LAN devices connect (an access token is then required).',
     'settings.tokenHint': 'LAN sharing: paste this value into the API Key box of the client app on other PCs — the app sends the header itself',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
     'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
@@ -1014,6 +1020,9 @@ async function saveConfig() {
   try {
     await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
     state.token = cfg.auth_token || localStorage.getItem('ftr_token') || '';
+    // 存一份到本浏览器：否则下次启动本机读 /api/config 会被自己的令牌挡在门外
+    if (cfg.auth_token) localStorage.setItem('ftr_token', cfg.auth_token);
+    else localStorage.removeItem('ftr_token');
     $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
     $('tokenHint').hidden = !(cfg.auth_token || '');
     await loadStatus();
@@ -1047,6 +1056,29 @@ document.querySelectorAll('[data-theme-set]').forEach((b) => {
 });
 $('footCopy').addEventListener('click', () => copyText($('footEndpoint').textContent.trim(), $('footCopy')));
 $('tokenCopy').addEventListener('click', () => copyText($('cfgToken').value.trim(), $('tokenCopy')));
+
+// 随机生成 8 位字母数字访问令牌：crypto.getRandomValues 不可用时退回 Math.random
+$('tokenRandom').addEventListener('click', () => {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  const buf = new Uint32Array(8);
+  if (window.crypto && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
+  } else {
+    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  $('cfgToken').value = out;
+});
+
+// 管理口令只在「从局域网其他设备打开本界面」时有意义：本机访问管理接口免口令，
+// 且后端 admin_token 为空时自动回落用访问令牌——普通用户根本不用碰这一栏。
+function refreshUiTokenRow() {
+  const host = String(location.hostname || '').toLowerCase();
+  const local = !host || host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  $('uiTokenRow').hidden = local;
+}
+refreshUiTokenRow();
 $('cfgListen').addEventListener('input', renderClientEntry);
 $('cfgPort').addEventListener('input', renderClientEntry);
 
@@ -1090,7 +1122,11 @@ async function bootstrap() {
     if (!state.token && cfg.auth_token) state.token = cfg.auth_token;
     if (cfg.language) applyLanguage(cfg.language);
     if (cfg.theme) applyTheme(cfg.theme);
-  } catch (e) { /* 鉴权或首次启动时忽略 */ }
+  } catch (e) {
+    // 读不到配置多半是令牌不对（设了访问令牌但本浏览器还没填）：
+    // 这时必须把管理口令那一栏放出来，否则用户没法自救。
+    $('uiTokenRow').hidden = false;
+  }
   await loadStatus();
 }
 
