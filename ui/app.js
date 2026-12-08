@@ -479,16 +479,16 @@ function providerRow(c, active) {
   const badge = c.builtin
     ? `<span class="badge on">${t('providers.builtin')}</span>`
     : '';
-  return `<button class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" data-name="${esc(c.name)}">
+  return `<div class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" role="button" tabindex="0" data-name="${esc(c.name)}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
-        <span class="pv-row-top">${esc(c.name)}${badge}<span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
+        <span class="pv-row-top"><span class="pv-row-name">${esc(c.name)}</span>${badge}<span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
       </span>
       <span class="pv-move">
-        <button class="pv-up" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
-        <button class="pv-down" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>
+        <button type="button" class="pv-up" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
+        <button type="button" class="pv-down" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>
       </span>
-    </button>`;
+    </div>`;
 }
 // 上移/下移服务商：config.json 里 channels 数组的顺序就是调用顺序（越靠上越优先先用）
 function moveProvider(name, dir) {
@@ -516,6 +516,12 @@ function renderProviders(channels) {
       if (state.selected === el.dataset.name) return;
       state.selected = el.dataset.name;
       renderProviders(state.channels);
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        el.click();
+      }
     });
     el.querySelectorAll('.pv-up,.pv-down').forEach((btn) => {
       btn.addEventListener('click', (e) => {

@@ -231,7 +231,7 @@ h2 .hint { text-transform: none; letter-spacing: 0; }
 .chan-day { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .sub-inline { font-size: 11px; letter-spacing: 0; text-transform: none; font-weight: 400; color: var(--muted); margin-left: 8px; }
 
-.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--badge-bg); color: var(--muted); }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--badge-bg); color: var(--muted); white-space: nowrap; flex: none; }
 .badge.on { background: rgba(61, 220, 151, .12); color: var(--green); }
 .badge.off { background: var(--badge-bg); color: var(--muted); }
 .badge.warn { background: rgba(245, 180, 85, .13); color: var(--amber); }
@@ -410,7 +410,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 2px;
 }
 .pv-row {
- display: flex; gap: 8px; align-items: center; width: 100%;
+ display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; max-width: 100%;
   text-align: left; padding: 10px 12px; cursor: pointer;
   background: var(--panel); color: var(--text);
   border: 1px solid var(--line); border-radius: 10px;
@@ -420,15 +420,17 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 .pv-row.off { opacity: .62; }
 .pv-row-body { display: flex; align-items: center; min-width: 0; flex: 1; }
 .pv-row-top { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; font-weight: 600; min-width: 0; }
+/* 名字太长时省略，不把行（和整页）撑出横向滚动条 */
+.pv-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-row-meta { font-size: 11px; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .pv-move { display: flex; flex-direction: row; gap: 2px; flex: none; }
 .pv-move button {
    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
-   border-radius: 4px; padding: 0 5px; font-size: 9px; line-height: 1.5; cursor: pointer;
+   border-radius: 4px; padding: 1px 5px; font-size: 10px; line-height: 1.3; cursor: pointer;
  }
  .pv-move button:hover { border-color: var(--accent); color: var(--accent); background: var(--hover); }
  .pv-row.off .pv-move { opacity: .55; }
-.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 0; flex: none; background: var(--muted); }
 .dot.on { background: var(--green); }
 .dot.off { background: var(--red); }
 .pane-detail {
@@ -551,14 +553,15 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   .sidebar { width: 168px; flex: 0 0 168px; padding: 12px 10px; }
   /* 调用地址在 ≤900 时由侧栏自身宽度决定折行（不设固定列，也不加横向滚动条） */
   .content { padding: 16px; }
-  .split { grid-template-columns: minmax(104px, 140px) minmax(0, 1fr); gap: 10px; }
+  .split { grid-template-columns: minmax(120px, 152px) minmax(0, 1fr); gap: 10px; }
   .split > * { min-width: 0; }
   .page-head { flex-wrap: wrap; gap: 8px; }
   .pane-list, .pane-detail { max-height: calc(100vh - 150px); }
   .pane-detail { padding: 12px; }
   .pv-row { padding: 8px 9px; gap: 7px; }
   .pv-row-top { font-size: 12.5px; }
-  .pv-row-meta { font-size: 11.5px; }
+  /* 左栏只有 ~150px：模型数和「内置」标记塞不下会把行挤成两行，窄栏里只留名字 + ▲▼ */
+  .pv-row-meta, .pv-row .badge { display: none; }
   .detail-head { gap: 6px; }
   /* 名称框可伸缩：剩下的宽度全给输入框，右侧开关与删除留在同一行 */
   .pv-name-in { width: auto; flex: 1 1 96px; min-width: 0; }
@@ -587,6 +590,8 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   .pane-detail { padding: 10px; }
   .pane-list { gap: 6px; }
   .dot { display: none; }
+  /* 106px 栏里「内置」标记也塞不下：窄栏只留名字 + ▲▼，详情页照旧显示 */
+  .pv-row .badge { display: none; }
   th, td { padding: 4px 3px; font-size: 11px; }
   /* 表格最后一列的「移除模型」按钮允许换行：不换行时它单独占掉 50+px，表格就撑破了 */
   .pane-detail td button { white-space: normal; line-height: 1.25; padding: 3px 5px; font-size: 10.5px; }
@@ -606,6 +611,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   /* grid-3 的输入框固有最小宽会顶破窄列：允许缩到列宽 */
   .grid-3 label input, .grid-3 label select { min-width: 0; width: 100%; }
   .client-entry code { overflow-wrap: anywhere; }
-  .pv-row-meta { font-size: 10.5px; white-space: nowrap; }
+  /* 胶囊条宽度按内容自适应，模型数放得下：这里重新显示（≤900 的隐藏只针对细 rail） */
+  .pv-row-meta { display: inline; font-size: 10.5px; white-space: nowrap; }
   .pane-detail { max-height: calc(100vh - 300px); }
 }
