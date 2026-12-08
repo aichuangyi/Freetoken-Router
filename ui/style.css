@@ -590,8 +590,6 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
   .pane-detail { padding: 10px; }
   .pane-list { gap: 6px; }
   .dot { display: none; }
-  /* 106px 栏里「内置」标记也塞不下：窄栏只留名字 + ▲▼，详情页照旧显示 */
-  .pv-row .badge { display: none; }
   th, td { padding: 4px 3px; font-size: 11px; }
   /* 表格最后一列的「移除模型」按钮允许换行：不换行时它单独占掉 50+px，表格就撑破了 */
   .pane-detail td button { white-space: normal; line-height: 1.25; padding: 3px 5px; font-size: 10.5px; }

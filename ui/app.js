@@ -444,17 +444,15 @@ function selectedChannel() {
   return findChannel(state.selected) || state.channels[0] || null;
 }
 
-// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 概要 + 体检结果
-// 左栏一行：状态点 + 名称 + 内置/自定义标记 + 模型数 + ▲▼调序（全部水平排列，紧凑单行）
+// 左栏一行：状态点 + 名称 + 模型数 + ▲▼调序（全部水平排列，紧凑单行）
 function providerRow(c, active) {
   const models = (c.models || []).length;
-  const badge = c.builtin
-    ? `<span class="badge on">${t('providers.builtin')}</span>`
-    : '';
-  return `<div class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" role="button" tabindex="0" data-name="${esc(c.name)}">
+  // 窄栏放不下「名字 + 内置标记 + 模型数」：内置标记只在详情头部显示，这里不渲染，
+  // 把整行宽度让给名字，避免「tokenr..」这类截断（title 里仍能查到完整信息）
+  return `<div class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" role="button" tabindex="0" data-name="${esc(c.name)}" title="${esc(c.name)} · ${c.builtin ? t('providers.builtin') + ' · ' : ''}${esc(t('providers.meta', { models }))}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
-        <span class="pv-row-top"><span class="pv-row-name">${esc(c.name)}</span>${badge}<span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
+        <span class="pv-row-top"><span class="pv-row-name">${esc(c.name)}</span><span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
       </span>
       <span class="pv-move">
         <button type="button" class="pv-up" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
