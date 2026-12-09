@@ -70,6 +70,11 @@ const I18N = {
     'settings.token': '访问令牌（必填）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '管理口令（可选）', 'settings.uiTokenPh': '只保存在本浏览器',
     'settings.uiTokenHint': '只有从局域网其他设备打开本界面时才需要填：填访问令牌（或另设的 admin_token）才能改配置。本机打开不需要。',
+    'settings.update': '更新', 'settings.autoUpdate': '启动时自动更新',
+    'update.current': '当前版本', 'update.latest': '最新 {v}', 'update.check': '检查更新',
+    'update.checking': '正在检查…', 'update.upToDate': '已是最新',
+    'update.now': '立即更新', 'update.applying': '正在下载并替换，完成后窗口会自动重启',
+    'update.failed': '更新失败：',
     'settings.tokenGen': '生成', 'settings.tokenPh': '点击生成令牌',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.save': '保存', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：', 'settings.tokenStale': '本机令牌已过期，正在自动重新加载…',
@@ -175,6 +180,11 @@ const I18N = {
     'settings.uiTokenHint': 'Only needed when you open this UI from another device on the LAN: enter the access token (or a separate admin_token) to edit settings. Not needed on this machine.',
     'settings.tokenGen': 'Generate', 'settings.tokenPh': 'Click to generate',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
+    'settings.update': 'Update', 'settings.autoUpdate': 'Update automatically on start',
+    'update.current': 'Current', 'update.latest': 'latest {v}', 'update.check': 'Check',
+    'update.checking': 'Checking…', 'update.upToDate': 'Up to date',
+    'update.now': 'Update now', 'update.applying': 'Downloading and replacing — the window restarts by itself',
+    'update.failed': 'Update failed: ',
     'settings.save': 'Save', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ', 'settings.tokenStale': 'Local token expired; reloading…',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': 'Models (comma separated)',
@@ -327,8 +337,53 @@ function showPage(name) {
   $('pageTitle').textContent = t('page.' + name);
   if (name === 'console') loadStatus();
   if (name === 'logs') loadLogs();
-  if (name === 'settings' && !state.config) loadConfig();
+  if (name === 'settings') { if (!state.config) loadConfig(); loadUpdate(); }
   if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); }
+}
+
+/* ---------------- 更新 ---------------- */
+
+// 渲染更新区：当前版本、最新版本；「立即更新」只在确实有新版且没在更新时出现
+function renderUpdate(st) {
+  $('upCurrent').textContent = st.current || '—';
+  $('upLatest').textContent = st.has_update ? t('update.latest', { v: st.latest }) : t('update.upToDate');
+  $('upNow').classList.toggle('hidden', !st.has_update || st.applying);
+  $('upNow').disabled = st.applying;
+  $('upCheck').disabled = st.checking || st.applying;
+  if (st.applying) {
+    $('upMsg').innerHTML = `<span class="badge warn">${esc(t('update.applying'))}</span>`;
+  } else if (st.error) {
+    $('upMsg').innerHTML = `<span class="badge err">${esc(t('update.failed') + st.error)}</span>`;
+  } else {
+    $('upMsg').textContent = '';
+  }
+}
+
+// GET /api/update：本机免口令；force=1 才真的去 GitHub 问（服务端 1 分钟内复用结果）
+async function loadUpdate(force) {
+  try {
+    const st = await api('/api/update' + (force ? '?force=1' : ''));
+    renderUpdate(st);
+    if (st.applying) pollUpdate();
+  } catch (e) {
+    $('upMsg').innerHTML = `<span class="badge err">${esc(t('update.failed') + e.message)}</span>`;
+  }
+}
+
+// 更新中每 1.5 秒问一次状态：成功后旧进程退出（页面连不上是正常的），
+// 失败则把错误摆出来，不假装成功。
+async function pollUpdate() {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let st;
+    try {
+      st = await api('/api/update');
+    } catch (e) {
+      return; // 进程在重启：连接断开就停，别把「更新中」变成报错
+    }
+    renderUpdate(st);
+    if (!st.applying) return;
+  }
 }
 
 /* 调用地址统一补 http:// 与 /v1：界面上看到的和复制到剪贴板的是同一个字符串，粘到客户端就能用。
@@ -1037,6 +1092,7 @@ async function loadConfig() {
   $('cfgToken').value = cfg.auth_token || '';
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
+  $('cfgAutoUpdate').checked = cfg.auto_update !== false;
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
     apiKey: (c.api_key || '').trim(),
@@ -1060,6 +1116,7 @@ function configPayload() {
     port: parseInt($('cfgPort').value, 10) || 34567,
     auth_token: $('cfgToken').value.trim(),
     open_browser: $('cfgOpenBrowser').checked,
+    auto_update: $('cfgAutoUpdate').checked,
     language: lang,
     theme: theme,
     channels: state.channels.map((c) => ({
@@ -1204,6 +1261,16 @@ $('providerModal').addEventListener('click', (e) => {
   if (e.target.id === 'providerModal') closeAddProvider();
 });
 $('cfgSave').addEventListener('click', saveConfig);
+
+$('upCheck').addEventListener('click', () => loadUpdate(true));
+$('upNow').addEventListener('click', async () => {
+  try {
+    await api('/api/update', { method: 'POST' });
+    loadUpdate(false); // 服务端进入 applying，界面随即显示「更新中」
+  } catch (e) {
+    $('upMsg').innerHTML = `<span class="badge err">${esc(t('update.failed') + e.message)}</span>`;
+  }
+});
 
 // 远程访问时界面令牌只存在本浏览器；本机则由 bootstrap 从 config.json 读
 if (localStorage.getItem('ftr_token')) state.token = localStorage.getItem('ftr_token');

@@ -44,6 +44,7 @@ func main() {
 	mux.HandleFunc("/api/models", srv.handleAPIModels)
 	mux.HandleFunc("/api/open-config", srv.handleAPIOpenConfig)
 	mux.HandleFunc("/api/open-url", srv.handleAPIOpenURL)
+	mux.HandleFunc("/api/update", srv.handleAPIUpdate)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),
@@ -52,7 +53,7 @@ func main() {
 	}
 
 	serveErr := make(chan error, 1)
-	ln, err := net.Listen("tcp", cfg.Address())
+	ln, err := listenWithRetry(cfg.Address(), bindRetryWindow())
 	if err != nil {
 		msg := fmt.Sprintf("端口 %s 无法监听：%v", cfg.Address(), err)
 		log.Printf("[启动失败] %s", msg)
@@ -69,6 +70,14 @@ func main() {
 		defer cancel()
 		router.ProbeAll(probeCtx, "startup", "")
 	}()
+
+	// 自更新：启动后自动查一次 GitHub Release，有新版就下载替换并重启进程。
+	// 只换 exe，config.json / stats.json 原地不动，所以升级不用重新配置。
+	// 换文件前先把统计落盘：下面会直接退出进程，来不及走正常关闭流程。
+	globalUpdater.beforeRestart = func() { router.Close() }
+	go globalUpdater.AutoOnStart(5*time.Second, func() bool {
+		return router.Config().AutoUpdateEnabled()
+	})
 
 	var stopOnce sync.Once
 	stop := make(chan struct{})
@@ -193,4 +202,27 @@ func fatalStartup(msg string) {
 	fmt.Fprintf(os.Stderr, "[启动失败] %s\n", msg)
 	showFatal("FreeToken Router", msg)
 	os.Exit(1)
+}
+
+// bindRetryWindow 自更新重启时，旧进程可能还没把端口让出来：给新进程一段重试时间。
+// 手工启动时窗口为 0——端口被占用应当立刻报错，而不是先干等 15 秒。
+func bindRetryWindow() time.Duration {
+	if os.Getenv("FTR_RESTARTED") == "1" {
+		return 15 * time.Second
+	}
+	return 0
+}
+
+func listenWithRetry(addr string, window time.Duration) (net.Listener, error) {
+	deadline := time.Now().Add(window)
+	for {
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			return ln, nil
+		}
+		if window <= 0 || time.Now().After(deadline) {
+			return nil, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }

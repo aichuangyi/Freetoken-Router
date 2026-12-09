@@ -14,6 +14,7 @@ type Config struct {
 	AuthToken   string       `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
 	AdminToken  string       `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
 	OpenBrowser *bool        `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
+	AutoUpdate  *bool        `json:"auto_update,omitempty"`  // 可选：启动时自动检查并更新（默认 true）
 	Language    string       `json:"language,omitempty"`     // zh / en
 	Theme       string       `json:"theme,omitempty"`        // dark / light
 	Channels    []Channel    `json:"channels"`
@@ -30,6 +31,15 @@ func (c *Config) Address() string {
 		port = 34567
 	}
 	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// AutoUpdateEnabled 默认开启：用户装完之后期望的是「打开就是最新版」，
+// 不想自动更新的人在设置页取消勾选即可（写成 false 落盘）。
+func (c *Config) AutoUpdateEnabled() bool {
+	if c == nil || c.AutoUpdate == nil {
+		return true
+	}
+	return *c.AutoUpdate
 }
 
 // Channel 一个上游 OpenAI 兼容渠道

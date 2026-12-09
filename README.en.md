@@ -144,6 +144,15 @@ The `api_key` and `models` of all five built-in providers are deliberately empty
 
 Changes to `config.json` take effect within about a second (providers, keys, quotas). Port and listen address changes need a restart.
 
+## Auto-update
+
+Five seconds after startup the gateway checks the latest release of [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) on GitHub (`FTR_UPDATE_API` can point the check elsewhere, for testing only). When a newer version is found it downloads the release package, takes `FreeTokenRouter.exe` out of it, replaces the running program and restarts: `config.json` and the statistics stay where they are, so an upgrade never needs reconfiguring. The Settings page has the current/latest versions, manual "Check / Update now", and the "Update automatically on startup" switch.
+
+- **Automatic check throttling**: `auto_update` defaults to on (can be turned off in the root object of `config.json`); each version is attempted automatically at most once per 24 hours, so a failure does not repeat on every startup
+- **Package checks**: the downloaded byte count must match what GitHub reports (blocks proxy error pages); the zip must really contain `FreeTokenRouter.exe` as a PE image; the old file is kept as `.old` before replacement and rolled back on failure
+- **Restart**: the new process is started first (with `FTR_RESTARTED=1`, it waits for the old one to release the port) before the old one exits; if the new process cannot start, the old one keeps running
+- **API**: `GET /api/update` (no password on loopback, result reused within a minute), `POST /api/update` (admin password required)
+
 ## Health probes
 
 On startup the gateway automatically sends one tiny real request (`max_tokens: 16`, prompt `ping`) to **every configured model of every enabled provider**, answering "are these channels usable today". The UI has not shown probe results since v0.5.1; to read them or to re-check now, call `POST /api/probe`.

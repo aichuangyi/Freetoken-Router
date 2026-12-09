@@ -567,3 +567,38 @@ func (s *Server) handleAPIOpenURL(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[open-url] opened %s", raw)
 	writeJSON(w, map[string]any{"ok": true})
 }
+
+// ---------- /api/update 自更新（GET 看状态，POST 立即更新） ----------
+
+// handleAPIUpdate GET 返回更新状态（必要时顺带触发一次检查）；POST 下载并自替换，
+// 成功后进程会带着新 exe 重启，config.json / stats.json 不动。
+func (s *Server) handleAPIUpdate(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) && !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	s.router.maybeReload()
+	switch r.Method {
+	case http.MethodGet:
+		// 每次进设置页都会问一次：1 分钟内复用上次结果，别把 GitHub 匿名额度（60 次/小时）打光
+		if r.URL.Query().Get("force") != "" || time.Since(globalUpdater.checkedAt()) > time.Minute {
+			globalUpdater.CheckAsync()
+		}
+		st := globalUpdater.State()
+		st.Auto = s.router.Config().AutoUpdateEnabled()
+		writeJSON(w, st)
+	case http.MethodPost:
+		if !s.adminAuthorized(r) {
+			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
+		if err := globalUpdater.ApplyAsync(); err != nil {
+			writeErrJSON(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}

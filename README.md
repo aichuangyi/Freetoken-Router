@@ -153,6 +153,15 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 修改 `config.json` 后约 1 秒内自动生效（服务商、key、配额）。端口和监听地址改动需要重启。
 
+## 自动更新
+
+程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本（`FTR_UPDATE_API` 可把查询地址指到别处，仅用于联调）。发现新版即下载发布包、取 `FreeTokenRouter.exe` 自替换并重启：`config.json` 与统计原地不动，升级不用重新配置。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
+
+- **自动检查节流**：`auto_update` 默认开启（`config.json` 根对象可关）；同一版本 24 小时内只自动尝试一次，失败不会每次启动都重来
+- **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份，失败自动回滚
+- **重启**：先启动新进程（带 `FTR_RESTARTED=1`，会等旧进程释放端口）再退出旧进程；新进程起不来就不退出旧进程
+- **API**：`GET /api/update`（本机免口令，1 分钟内复用结果）、`POST /api/update`（需管理员口令）
+
 ## 体检探针
 
 启动时会自动对**每个已启用服务商的每个已配置模型**发一次极小的真实请求（`max_tokens: 16`，提示词 `ping`），回答「今天这些渠道还能不能用」。界面自 v0.5.1 起不展示体检结果，要看结果或立即复扫请调 `POST /api/probe`。
