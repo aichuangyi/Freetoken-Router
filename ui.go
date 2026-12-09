@@ -195,7 +195,10 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			a = &ModelStats{}
 			agg[modelName] = a
 		}
-		a.ReqCount += st.ReqTotal
+		// 请求数必须累加进 ReqTotal：下面 modelView 读的就是 ReqTotal，
+		// 累加进 ReqCount 会让界面每个模型恒显示「0 请求 / 未使用」。
+		a.ReqCount += st.ReqCount
+		a.ReqTotal += st.ReqTotal
 		a.ErrCount += st.ErrCount
 		a.ConsecFails += st.ConsecFails
 		if a.StreamTTFT == 0 || (st.StreamTTFT > 0 && st.StreamTTFT < a.StreamTTFT) {

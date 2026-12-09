@@ -54,6 +54,20 @@ func TestStatusQuotaView(t *testing.T) {
 		t.Fatalf("quota_reset_sec 应为 (0,86400]，得到 %v", body["quota_reset_sec"])
 	}
 
+	// 模型级请求数必须真的落在 models[].reqs 上：界面「模型」页的请求列与「未使用」徽标
+	// 都直接读它。曾经把它累加进 req_count，界面就永远显示「0 请求 / 未使用」。
+	models, _ := body["models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("models 长度应为 1，得到 %d", len(models))
+	}
+	mv := models[0].(map[string]any)
+	if mv["name"] != "m" {
+		t.Errorf("models[0].name = %v，want m", mv["name"])
+	}
+	if got, _ := mv["reqs"].(float64); got < 1 {
+		t.Errorf("models[0].reqs = %v，一次成功请求后应 >= 1", mv["reqs"])
+	}
+
 	chans, _ := body["channels"].([]any)
 	if len(chans) != 1 {
 		t.Fatalf("channels 长度应为 1，得到 %d", len(chans))
