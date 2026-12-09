@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -307,5 +309,98 @@ func TestAutoUpdateFlag(t *testing.T) {
 	var nilCfg *Config
 	if !nilCfg.AutoUpdateEnabled() {
 		t.Error("nil 配置应回落到默认开启")
+	}
+}
+
+// downloadFile 的 digest 校验：digest 匹配通过、不匹配拒绝、空 digest 跳过。
+func TestDownloadFileDigest(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "payload.bin")
+	payload := fakeExe(minUpdateSize + 2048)
+
+	// 计算正确的 SHA256
+	h := sha256.Sum256(payload)
+	goodDigest := hex.EncodeToString(h[:])
+
+	// 1. digest 匹配 → 通过
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(payload)
+	}))
+	defer srv.Close()
+	if err := downloadFile(context.Background(), srv.URL, dest, int64(len(payload)), goodDigest); err != nil {
+		t.Fatalf("digest 匹配时不应报错: %v", err)
+	}
+
+	// 2. digest 不匹配 → 拒绝
+	badDigest := bytes.Repeat([]byte{0x42}, 64)
+	badDigestHex := hex.EncodeToString(badDigest[:])
+	dest2 := filepath.Join(dir, "payload2.bin")
+	if err := downloadFile(context.Background(), srv.URL, dest2, int64(len(payload)), badDigestHex); err == nil {
+		t.Fatal("digest 不匹配时应拒绝")
+	}
+
+	// 3. 空 digest → 跳过校验（本地联调假服务无 digest）
+	dest3 := filepath.Join(dir, "payload3.bin")
+	if err := downloadFile(context.Background(), srv.URL, dest3, int64(len(payload)), ""); err != nil {
+		t.Fatalf("空 digest 应跳过校验: %v", err)
+	}
+}
+
+// waitForNewVersion：标记出现 → true；超时无标记 → false。
+func TestWaitForNewVersion(t *testing.T) {
+	dir := t.TempDir()
+	old := updateOKMarkerPath
+	updateOKMarkerPath = filepath.Join(dir, "update-ok")
+	t.Cleanup(func() { updateOKMarkerPath = old })
+
+	// 立即写标记 → 应该立刻返回 true
+	if err := os.WriteFile(updateOKMarkerPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForNewVersion(filepath.Join(dir, "exe"), 1*time.Second) {
+		t.Error("标记存在时应返回 true")
+	}
+	// 标记应被消费掉
+	if _, err := os.Stat(updateOKMarkerPath); !os.IsNotExist(err) {
+		t.Error("waitForNewVersion 找到标记后应删除它")
+	}
+
+	// 没有标记 → 超时返回 false
+	if waitForNewVersion(filepath.Join(dir, "exe"), 500*time.Millisecond) {
+		t.Error("超时且无标记时应返回 false")
+	}
+}
+
+// rollbackUpdate：.old 存在 → 两步改名恢复；.old 不存在 → 报错。
+func TestRollbackUpdate(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	old := exe + ".old"
+
+	// 准备 .old 和当前 exe
+	if err := os.WriteFile(old, []byte("old-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("new-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rollbackUpdate(exe); err != nil {
+		t.Fatalf("rollbackUpdate: %v", err)
+	}
+	got, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "old-binary" {
+		t.Fatalf("回滚后 exe 应为旧版，得到 %q", got)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("回滚后 .old 应被消耗")
+	}
+
+	// .old 不存在 → 报错
+	if err := rollbackUpdate(exe); err == nil {
+		t.Fatal(".old 不存在时应报错")
 	}
 }

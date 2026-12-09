@@ -3,6 +3,8 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,9 +30,17 @@ const (
 	minUpdateSize = 1 << 20 // 小于这个尺寸的上传包一定不对（正常 exe 约 7MB）
 )
 
+// updateOKMarker 新进程起来后写、旧进程等到的就绪标记（main.go 写、update.go 等）
+const updateOKMarker = "update-ok"
+
 // updateAPIBase 允许把更新源指到本地假服务（仅用于联调，见 README「自更新」一节）
+var updateAPIWarnOnce sync.Once
+
 func updateAPIBase() string {
 	if v := strings.TrimSpace(os.Getenv("FTR_UPDATE_API")); v != "" {
+		updateAPIWarnOnce.Do(func() {
+			log.Printf("[update] FTR_UPDATE_API 已设置：更新源指向 %s（仅联调用，正式环境应走 GitHub）", v)
+		})
 		return strings.TrimRight(v, "/")
 	}
 	return "https://api.github.com"
@@ -45,9 +55,10 @@ var exitProcess = os.Exit
 // ---------- GitHub release 结构（只取用得到的字段） ----------
 
 type ghAsset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest,omitempty"` // GitHub 给的 sha256:...，有就强校验
 }
 
 type ghRelease struct {
@@ -74,17 +85,18 @@ type UpdateState struct {
 
 // Updater 负责检查、下载、自替换。全局只有一个实例。
 type Updater struct {
-	mu       sync.Mutex
-	checking bool
-	applying bool
-	checked  time.Time
-	latest   string
-	hasNew   bool
-	notes    string
-	pageURL  string
-	assetURL string
-	assetSz  int64
-	err      string
+	mu          sync.Mutex
+	checking    bool
+	applying    bool
+	checked     time.Time
+	latest      string
+	hasNew      bool
+	notes       string
+	pageURL     string
+	assetURL    string
+	assetSz     int64
+	assetDigest string
+	err         string
 
 	// beforeRestart 在换完文件、启动新进程之前调用：让 main 把统计落盘再走。
 	beforeRestart func()
@@ -120,6 +132,13 @@ func (u *Updater) checkedAt() time.Time {
 func (u *Updater) setErr(err error) {
 	u.mu.Lock()
 	u.err = err.Error()
+	// 检查失败就清掉上次的 latest/notes/url：界面会「一边报错、一边显示旧最新版」，自相矛盾
+	u.latest = ""
+	u.notes = ""
+	u.pageURL = ""
+	u.assetURL = ""
+	u.assetSz = 0
+	u.hasNew = false
 	u.mu.Unlock()
 }
 
@@ -194,9 +213,11 @@ func (u *Updater) Check(ctx context.Context) error {
 	if ok {
 		u.assetURL = asset.URL
 		u.assetSz = asset.Size
+		u.assetDigest = strings.TrimPrefix(asset.Digest, "sha256:")
 	} else {
 		u.assetURL = ""
 		u.assetSz = 0
+		u.assetDigest = ""
 	}
 	// 有更新但 release 里没有可下载的包：按“没有更新”处理更诚实——
 	// 界面上摆一个点不动的“立即更新”没有意义。
@@ -218,11 +239,11 @@ func (u *Updater) ApplyAsync() error {
 	}
 	u.applying = true
 	u.err = ""
-	assetURL, size, tag := u.assetURL, u.assetSz, u.latest
+	assetURL, size, tag, digest := u.assetURL, u.assetSz, u.latest, u.assetDigest
 	u.mu.Unlock()
 
 	go func() {
-		if err := applyUpdate(assetURL, size); err != nil {
+		if err := applyUpdate(assetURL, size, digest); err != nil {
 			u.mu.Lock()
 			u.applying = false
 			u.err = err.Error()
@@ -240,10 +261,17 @@ func (u *Updater) ApplyAsync() error {
 			log.Printf("[update] 取 exe 路径失败：%v（保留当前进程，请手动打开新版本）", err)
 		} else if err := restartSelf(exe); err != nil {
 			log.Printf("[update] 启动新进程失败：%v（保留当前进程，请手动打开新版本）", err)
-		} else {
-			// 给新进程一点时间抢占端口，再让旧进程退出。
-			time.Sleep(700 * time.Millisecond)
+		} else if waitForNewVersion(exe, 15*time.Second) {
+			// 新进程确认就绪（写出了 update-ok 标记）：旧进程直接退出，端口让给新进程。
+			// .old 由新进程在 bind 成功后自己清理——旧进程退出后文件仍可改名。
 			exitProcess(0)
+		} else {
+			// 15 秒还没就绪：回滚到旧版本继续跑，绝不把用户留在「更新完程序没了」的状态
+			if err := rollbackUpdate(exe); err != nil {
+				log.Printf("[update] 新版本 %s 未就绪且回滚失败：%v。请手动把 %s.old 改回 %s", tag, err, exe, exe)
+			} else {
+				log.Printf("[update] 新版本 %s 15 秒内未就绪，已回滚到旧版本，继续运行", tag)
+			}
 		}
 	}()
 	return nil
@@ -348,7 +376,7 @@ func pickUpdateAsset(assets []ghAsset, tag string) (ghAsset, bool) {
 
 // ---------- 下载 / 解包 / 替换 ----------
 
-func applyUpdate(assetURL string, wantSize int64) error {
+func applyUpdate(assetURL string, wantSize int64, wantDigest string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("取不到当前 exe 路径：%w", err)
@@ -364,7 +392,7 @@ func applyUpdate(assetURL string, wantSize int64) error {
 	zipPath := filepath.Join(dir, "FreeTokenRouter.update.zip")
 	staged := exe + ".new"
 	log.Printf("[update] 下载更新包 %s", assetURL)
-	if err := downloadFile(ctx, assetURL, zipPath, wantSize); err != nil {
+	if err := downloadFile(ctx, assetURL, zipPath, wantSize, wantDigest); err != nil {
 		_ = os.Remove(zipPath)
 		return err
 	}
@@ -377,7 +405,7 @@ func applyUpdate(assetURL string, wantSize int64) error {
 	return applyStaged(staged, exe)
 }
 
-func downloadFile(ctx context.Context, url, dest string, wantSize int64) error {
+func downloadFile(ctx context.Context, url, dest string, wantSize int64, wantDigest string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -410,7 +438,31 @@ func downloadFile(ctx context.Context, url, dest string, wantSize int64) error {
 	if wantSize > 0 && n != wantSize {
 		return fmt.Errorf("更新包大小不符（期望 %d，实际 %d）", wantSize, n)
 	}
+	// GitHub 还报 sha256 digest：字节数一致也防不了同长度替换，有 digest 就强校验
+	if wantDigest != "" {
+		sum, err := sha256File(dest)
+		if err != nil {
+			return fmt.Errorf("校验更新包失败：%w", err)
+		}
+		if !strings.EqualFold(sum, wantDigest) {
+			return fmt.Errorf("更新包 SHA256 不符（期望 %s）", wantDigest)
+		}
+	}
 	return nil
+}
+
+// sha256File 算文件摘要（小写 hex）
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // stageExeFromZip 从更新包里取出 FreeTokenRouter.exe 落到 dest。
@@ -498,6 +550,41 @@ func restartSelf(exe string) error {
 	cmd.Env = append(os.Environ(), "FTR_RESTARTED=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	return cmd.Start()
+}
+
+// updateOKMarkerPath 标记文件路径（测试里改到临时目录）
+var updateOKMarkerPath = updateOKMarker
+
+// waitForNewVersion 等新进程写出就绪标记（main.go 在配置加载通过后、listen 之前写）。
+// 旧进程据此确认「新版本真的起来了」才退出；超时返回 false，由调用方回滚。
+func waitForNewVersion(exe string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(updateOKMarkerPath); err == nil {
+			_ = os.Remove(updateOKMarkerPath)
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return false
+}
+
+// rollbackUpdate 新版本没起来时把 .old 换回去，旧版本继续跑。
+func rollbackUpdate(exe string) error {
+	old := exe + ".old"
+	if _, err := os.Stat(old); err != nil {
+		return fmt.Errorf("找不到旧版本备份 %s", old)
+	}
+	if err := os.Rename(exe, exe+".failed"); err != nil {
+		return err
+	}
+	if err := os.Rename(old, exe); err != nil {
+		// 换一半失败：把坏的挪走，尽力恢复旧版
+		_ = os.Rename(exe+".failed", exe)
+		return err
+	}
+	_ = os.Remove(exe + ".failed")
+	return nil
 }
 
 // ---------- 自动更新的一次性尝试标记 ----------

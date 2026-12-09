@@ -9,13 +9,13 @@
 | 路径 | 用途 |
 |---|---|
 | `dist/` | **你的工作目录**：含真实 key、stats、日志；不要外发 |
-| 发布包 | `FreeTokenRouter-v1.0.1.zip`：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
+| 发布包 | `FreeTokenRouter-v1.1.1.zip`：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
 | `README.en.md` | 英文说明（English README） |
 | `CHANGELOG.md` | 完整版本历史 |
 | `*.go` / `go.mod` | 源码（Go 1.23；桌面窗口用纯 Go 的 WebView2 绑定，无 CGO） |
 | `config.json` | 配置模板（占位 key），编译时复制到 `dist/` |
 | `build.bat` | 编译脚本，输出到 `dist/FreeTokenRouter.exe` |
-| `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v1.0.1.zip`（干净发布包） |
+| `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v1.1.1.zip`（干净发布包） |
 | `*_test.go` | 单元测试与集成测试 |
 
 ## 快速开始
@@ -158,8 +158,10 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本（`FTR_UPDATE_API` 可把查询地址指到别处，仅用于联调）。发现新版即下载发布包、取 `FreeTokenRouter.exe` 自替换并重启：`config.json` 与统计原地不动，升级不用重新配置。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
 
 - **自动检查节流**：`auto_update` 默认开启（`config.json` 根对象可关）；同一版本 24 小时内只自动尝试一次，失败不会每次启动都重来
-- **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份，失败自动回滚
-- **重启**：先启动新进程（带 `FTR_RESTARTED=1`，会等旧进程释放端口）再退出旧进程；新进程起不来就不退出旧进程
+- **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；GitHub 还报 SHA256 digest，有则逐字节比对（防同长度替换）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份
+- **重启**：新进程配置加载通过即写就绪标记，旧进程看到标记立刻退出让出端口，新进程 bind 成功后清理 `.old`；bind 失败则新进程自己回滚 `.old` 后安静退出
+- **回退**：更新后如果新版本有问题，把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 即可恢复旧版（旧进程已退出，需手动重启）
+- **杀软误报**：自替换 exe 在部分杀软上可能触发误报，添加信任即可；程序本身不含任何恶意代码
 - **API**：`GET /api/update`（本机免口令，1 分钟内复用结果）、`POST /api/update`（需管理员口令）
 
 ## 体检探针

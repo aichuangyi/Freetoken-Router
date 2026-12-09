@@ -9,11 +9,11 @@ Portable single-file exe, unzip and run. Double-click `FreeTokenRouter.exe` to o
 | Path | Purpose |
 |---|---|
 | `dist/` | **Your working directory**: contains real keys, stats and logs — do not hand it out |
-| Release package | `FreeTokenRouter-v1.0.1.zip`: exe + README + README.en + CHANGELOG + LICENSE + empty config template, unzip and run |
+| Release package | `FreeTokenRouter-v1.1.1.zip`: exe + README + README.en + CHANGELOG + LICENSE + empty config template, unzip and run |
 | `*.go` / `go.mod` | Source (Go 1.23; the desktop window uses a pure-Go WebView2 binding, no CGO) |
 | `config.json` | Config template (placeholder keys), copied into `dist/` when building |
 | `build.bat` | Build script, writes `dist/FreeTokenRouter.exe` |
-| `pack.bat` | Clean packaging script, writes `FreeTokenRouter-v1.0.1.zip` |
+| `pack.bat` | Clean packaging script, writes `FreeTokenRouter-v1.1.1.zip` |
 | `*_test.go` | Unit and integration tests |
 
 ## Quick start
@@ -149,8 +149,10 @@ Changes to `config.json` take effect within about a second (providers, keys, quo
 Five seconds after startup the gateway checks the latest release of [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) on GitHub (`FTR_UPDATE_API` can point the check elsewhere, for testing only). When a newer version is found it downloads the release package, takes `FreeTokenRouter.exe` out of it, replaces the running program and restarts: `config.json` and the statistics stay where they are, so an upgrade never needs reconfiguring. The Settings page has the current/latest versions, manual "Check / Update now", and the "Update automatically on startup" switch.
 
 - **Automatic check throttling**: `auto_update` defaults to on (can be turned off in the root object of `config.json`); each version is attempted automatically at most once per 24 hours, so a failure does not repeat on every startup
-- **Package checks**: the downloaded byte count must match what GitHub reports (blocks proxy error pages); the zip must really contain `FreeTokenRouter.exe` as a PE image; the old file is kept as `.old` before replacement and rolled back on failure
-- **Restart**: the new process is started first (with `FTR_RESTARTED=1`, it waits for the old one to release the port) before the old one exits; if the new process cannot start, the old one keeps running
+- **Package checks**: the downloaded byte count must match what GitHub reports (blocks proxy error pages); GitHub also reports a SHA256 digest, which is verified byte-for-byte when present (blocks same-length substitution); the zip must really contain `FreeTokenRouter.exe` as a PE image; the old file is kept as `.old` before replacement
+- **Restart**: the new process writes a ready marker as soon as its config loads; the old process sees the marker and exits immediately, freeing the port; the new process cleans up `.old` after binding succeeds. If binding fails, the new process rolls back `.old` itself and exits quietly
+- **Rollback**: if the new version misbehaves, rename `FreeTokenRouter.exe.old` back to `FreeTokenRouter.exe` (the old process has already exited; restart manually)
+- **Antivirus false positives**: self-replacing the exe may trigger some antivirus products; add trust — the program contains no malicious code
 - **API**: `GET /api/update` (no password on loopback, result reused within a minute), `POST /api/update` (admin password required)
 
 ## Health probes

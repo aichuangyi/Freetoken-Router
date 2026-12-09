@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -20,12 +21,27 @@ const logFileName = "freetoken-router.log"
 func main() {
 	_ = initLogFile()
 
+	// 上次更新留下的 .old 备份：旧进程确认新版本健康后会删；正常启动也顺手清一次，
+	// 免得备份常年占着 7MB（.old 不可用时 rename 会失败，忽略即可）。
+	if exe, err := os.Executable(); err == nil {
+		_ = os.Remove(exe + ".old")
+	}
+
 	cfg, err := loadConfigFile(configPath())
 	if err != nil {
 		fatalStartup(fmt.Sprintf("读取 config.json 出错：%v\n\n请确保 config.json 与 exe 在同一目录，且是合法 JSON。", err))
 	}
 	if err := cfg.checkExposure(); err != nil {
 		fatalStartup(err.Error())
+	}
+
+	// 自更新重启时：配置加载通过就立刻写就绪标记，让旧进程放心退出、让出端口。
+	// 标记写在 listen 之前——旧进程持端口直到看到标记才退出，新进程必须等旧进程让出端口才能 bind；
+	// 如果标记写在 listen 之后，两者互相等待 15s 后新进程 bind 失败、旧进程回滚，每次更新必失败。
+	if os.Getenv("FTR_RESTARTED") == "1" {
+		if exe, err := os.Executable(); err == nil {
+			_ = os.WriteFile(filepath.Join(filepath.Dir(exe), updateOKMarkerPath), nil, 0644)
+		}
 	}
 
 	stats := loadStats()
@@ -58,10 +74,29 @@ func main() {
 		msg := fmt.Sprintf("端口 %s 无法监听：%v", cfg.Address(), err)
 		log.Printf("[启动失败] %s", msg)
 		router.Close()
+		// 自更新重启时 bind 失败：旧进程已经退出（看到了标记），这里回滚 .old 后安静退出，
+		// 不弹窗——用户重启程序即可恢复。
+		if os.Getenv("FTR_RESTARTED") == "1" {
+			if exe, e := os.Executable(); e == nil {
+				if rbErr := rollbackUpdate(exe); rbErr != nil {
+					log.Printf("[update] 回滚失败：%v，请手动把 %s.old 改回 %s", rbErr, exe, exe)
+				} else {
+					log.Printf("[update] 新版本 bind 失败，已回滚到旧版本")
+				}
+			}
+			os.Exit(0)
+		}
 		showFatal("FreeToken Router", msg+"\n\n可能是另一个实例已在运行，或端口被其他程序占用。")
 		os.Exit(1)
 	}
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+
+	// bind 成功 = 新版本真的起来了：清掉 .old 备份（旧进程看到标记时已退出，不会再清理）。
+	if os.Getenv("FTR_RESTARTED") == "1" {
+		if exe, err := os.Executable(); err == nil {
+			_ = os.Remove(exe + ".old")
+		}
+	}
 
 	// 体检探针：先让窗口出来，再在后台扫一轮（只扫这一次，之后靠界面手动触发）
 	go func() {

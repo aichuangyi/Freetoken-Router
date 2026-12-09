@@ -3,6 +3,7 @@
   "port": 34567,
   "auth_token": "",
   "open_browser": true,
+  "auto_update": true,
   "language": "zh",
   "theme": "dark",
   "channels": [
