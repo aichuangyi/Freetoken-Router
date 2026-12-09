@@ -9,6 +9,7 @@
 ## v1.0.1
 
 - **修「模型」页每个模型恒显示「0 请求 / 未使用」**。`/api/status` 把各渠道同名模型的请求数累加进了 `req_count`，而返回给界面的 `models[].reqs` 读的是 `req_total`——后者从未被累加，恒为 0。于是即使上游真的产生了流量（概览页服务商级数字是对的，走的是另一条聚合路径），模型列表里的请求列与状态徽标也永远是「0 / 未使用」。改为分别累加 `req_count`（成功数）与 `req_total`（尝试总数），并补一条回归断言钉住 `models[].reqs`。
+- 发布包改为 `FreeTokenRouter-v1.0.1.zip`（内容不变：exe + 两份 README + CHANGELOG + LICENSE + 空模板 config）。
 
 ## v1.0.0
 
