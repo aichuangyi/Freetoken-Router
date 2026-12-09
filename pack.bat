@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 echo ========================================
-echo   FreeToken Router v1.0.1 clean packaging
+echo   FreeToken Router v1.1.0 clean packaging
 echo ========================================
 
 where go >nul 2>&1
@@ -11,7 +11,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set "TMP=%TEMP%\ftr-v1.0.1"
+set "TMP=%TEMP%\ftr-v1.1.0"
 if exist "%TMP%" rmdir /s /q "%TMP%"
 mkdir "%TMP%"
 
@@ -35,8 +35,8 @@ copy /y "LICENSE" "%TMP%\LICENSE" >nul
 echo Copying clean config template ...
 copy /y "config.json" "%TMP%\config.json" >nul
 
-echo Creating FreeTokenRouter-v1.0.1.zip ...
-powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-v1.0.1.zip' -Force"
+echo Creating FreeTokenRouter-v1.1.0.zip ...
+powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-v1.1.0.zip' -Force"
 if errorlevel 1 (
     echo [ERROR] zip failed
     pause
@@ -46,6 +46,6 @@ if errorlevel 1 (
 rmdir /s /q "%TMP%"
 
 echo.
-echo [OK] FreeTokenRouter-v1.0.1.zip
+echo [OK] FreeTokenRouter-v1.1.0.zip
 echo.
 pause
