@@ -9,14 +9,13 @@
 | 路径 | 用途 |
 |---|---|
 | `dist/` | **你的工作目录**：含真实 key、stats、日志；不要外发 |
-| 发布包 | `FreeTokenRouter-v1.0.zip`：exe + README + 空模板 config，拷走即用 |
+| 发布包 | `FreeTokenRouter-v1.0.zip`：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
 | `README.en.md` | 英文说明（English README） |
 | `CHANGELOG.md` | 完整版本历史 |
 | `*.go` / `go.mod` | 源码（Go 1.23；桌面窗口用纯 Go 的 WebView2 绑定，无 CGO） |
 | `config.json` | 配置模板（占位 key），编译时复制到 `dist/` |
 | `build.bat` | 编译脚本，输出到 `dist/FreeTokenRouter.exe` |
 | `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v1.0.zip`（干净发布包） |
-| `docs/review/` | 历史审核记录（非运行所需） |
 | `*_test.go` | 单元测试与集成测试 |
 
 ## 快速开始

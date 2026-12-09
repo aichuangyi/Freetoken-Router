@@ -9,12 +9,11 @@ Portable single-file exe, unzip and run. Double-click `FreeTokenRouter.exe` to o
 | Path | Purpose |
 |---|---|
 | `dist/` | **Your working directory**: contains real keys, stats and logs — do not hand it out |
-| Release package | `FreeTokenRouter-v1.0.zip`: exe + README + empty config template, unzip and run |
+| Release package | `FreeTokenRouter-v1.0.zip`: exe + README + README.en + CHANGELOG + LICENSE + empty config template, unzip and run |
 | `*.go` / `go.mod` | Source (Go 1.23; the desktop window uses a pure-Go WebView2 binding, no CGO) |
 | `config.json` | Config template (placeholder keys), copied into `dist/` when building |
 | `build.bat` | Build script, writes `dist/FreeTokenRouter.exe` |
 | `pack.bat` | Clean packaging script, writes `FreeTokenRouter-v1.0.zip` |
-| `docs/review/` | Historical review notes (not needed to run) |
 | `*_test.go` | Unit and integration tests |
 
 ## Quick start

@@ -502,8 +502,8 @@ func (s *Server) handleAPIOpenConfig(w http.ResponseWriter, r *http.Request) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		// 走 cmd /c start 才按文件关联打开编辑器；直接调 explorer 只会弹出文件夹并选中文件
-		cmd = exec.Command("cmd", "/c", "start", "", abs)
+		// rundll32 不经过 shell：解压目录名带 & 或 | 时 cmd /c start 会拆错命令
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", abs)
 	case "darwin":
 		cmd = exec.Command("open", abs)
 	default:
