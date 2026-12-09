@@ -117,6 +117,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		Errs     int64   `json:"errs"`
 		Consec   int     `json:"consec"`
 		Cooldown bool    `json:"cooldown"`
+		Cold     bool    `json:"cold"` // 样本不足：实测数据还没参与排序，界面如实标注「数据积累中」
 	}
 
 	now := time.Now().UnixMilli()
@@ -237,6 +238,7 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			mv.Errs = st.ErrCount
 			mv.Consec = st.ConsecFails
 			mv.Cooldown = st.CooldownUntil > now
+			mv.Cold = st.ReqTotal < modelScoreMinSamples
 		}
 		models = append(models, mv)
 	}

@@ -12,19 +12,25 @@ import (
 
 const maxAttempts = 3
 
+// modelScoreMinSamples 冷启动门槛：某模型累计请求数不到这个数，其实测数据不参与排序——
+// 3 次请求挂 1 次就是 33% 错误率，拿这种噪声当决策依据只会把模型冤枉死。
+// 样本攒够之前，模型保持配置顺序，靠已测模型的冷却/额度用尽自然轮到它。
+const modelScoreMinSamples = 5
+
 // Candidate 一个候选目标（渠道 + 模型，key 在尝试时选定）
 type Candidate struct {
-	Channel *Channel
-	Model   string
-	APIKey  string
-	KeyID   string
-	Key     string  // "channel:model"，模型统计维度
-	TTFT    float64 // ms，优先实测
-	TPS     float64
-	ErrRate float64
-	Load    int64 // 累计请求数，同档位内用来摊平流量
-	Limits  ModelLimits
-	ChOrder int // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
+	Channel  *Channel
+	Model    string
+	APIKey   string
+	KeyID    string
+	Key      string  // "channel:model"，模型统计维度
+	TTFT     float64 // ms，优先实测
+	TPS      float64
+	ErrRate  float64
+	Load     int64 // 累计请求数，同档位内用来摊平流量
+	Limits   ModelLimits
+	ChOrder  int  // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
+	Measured bool // 实测样本已达门槛：只有它为 true 时实测数据才参与排序
 }
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
@@ -236,16 +242,19 @@ func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *
 		}
 		load = st.ReqTotal
 	}
+	// 样本达门槛才算「已实测」：没达门槛的模型实测数据不参与排序
+	measured := st != nil && st.ReqTotal >= modelScoreMinSamples
 
 	return Candidate{
-		Channel: ch,
-		Model:   model,
-		Key:     ch.Name + ":" + model,
-		TTFT:    ttft,
-		TPS:     tps,
-		ErrRate: errRate,
-		Load:    load,
-		Limits:  ch.LimitsOf(model),
+		Channel:  ch,
+		Model:    model,
+		Key:      ch.Name + ":" + model,
+		TTFT:     ttft,
+		TPS:      tps,
+		ErrRate:  errRate,
+		Load:     load,
+		Limits:   ch.LimitsOf(model),
+		Measured: measured,
 	}
 }
 
@@ -337,20 +346,24 @@ func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID strin
 	return k, id, true
 }
 
-// sortCandidates 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个），
-// 同序内再按负载摊平、实测延迟与错误率做次级排序
+// sortCandidates 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个）。
+// 同序内：已积累样本的模型先参与排序（冷启动门槛），之后错误率优先于速度与负载——
+// 又稳又慢的模型不该被快但常坏的压过去；错误率同档再按负载摊平，最后才看首 token。
 func sortCandidates(all []Candidate) {
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].ChOrder != all[j].ChOrder {
 			return all[i].ChOrder < all[j].ChOrder
 		}
+		if all[i].Measured != all[j].Measured {
+			return all[i].Measured // 已测的排前，样本不够的保持配置顺序垫后
+		}
+		if all[i].ErrRate != all[j].ErrRate {
+			return all[i].ErrRate < all[j].ErrRate
+		}
 		if all[i].Load != all[j].Load {
 			return all[i].Load < all[j].Load
 		}
-		if all[i].TTFT != all[j].TTFT {
-			return all[i].TTFT < all[j].TTFT
-		}
-		return all[i].ErrRate < all[j].ErrRate
+		return all[i].TTFT < all[j].TTFT
 	})
 }
 

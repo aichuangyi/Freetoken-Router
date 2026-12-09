@@ -240,6 +240,7 @@ h2:first-child { margin-top: 0; }
 .badge.off { background: var(--badge-bg); color: var(--muted); }
 .badge.warn { background: rgba(245, 180, 85, .13); color: var(--amber); }
 .badge.err { background: rgba(255, 107, 107, .13); color: var(--red); }
+.badge.cold { background: rgba(122, 162, 247, .14); color: #7aa2f7; }
 
 .routes { display: grid; gap: 8px; }
 .route {

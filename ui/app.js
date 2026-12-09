@@ -45,6 +45,7 @@ const I18N = {
     'badge.on': '启用', 'badge.off': '停用', 'badge.normal': '正常',
   'badge.cooling': '冷却中', 'badge.unused': '未使用', 'badge.disabled': '禁用', 'badge.cooldown': '冷却',
   'badge.errs': '{n} 次失败',
+    'badge.cold': '数据积累中',
     'badge.keyDisabled': '{n} key 禁用', 'badge.keyCooling': '{n} key 冷却',
     'channel.models': '{n} 个模型 · {k} 把 key', 'channel.dayReqs': '当日 {n} 次请求',
     'channel.empty': '还没有配置服务商，去「模型」页添加',
@@ -152,6 +153,7 @@ const I18N = {
     'badge.on': 'Enabled', 'badge.off': 'Disabled', 'badge.normal': 'OK',
   'badge.cooling': 'Cooling down', 'badge.unused': 'Unused', 'badge.disabled': 'Disabled', 'badge.cooldown': 'Cooling',
   'badge.errs': '{n} failed',
+    'badge.cold': 'Accumulating',
     'badge.keyDisabled': '{n} keys disabled', 'badge.keyCooling': '{n} keys cooling',
     'channel.models': '{n} models · {k} key', 'channel.dayReqs': '{n} requests today',
     'channel.modelsOnly': '{n} models',
@@ -619,6 +621,7 @@ function renderProviderDetail() {
     let st = `<span class="badge on">${t('badge.normal')}</span>`;
     if (s.cooldown) st = `<span class="badge warn">${t('badge.cooling')}</span>`;
     else if (!s.reqs) st = `<span class="badge off">${t('badge.unused')}</span>`;
+    else if (s.cold) st = `<span class="badge cold">${t('badge.cold')}</span>`;
     else if (errs > 0) st = `<span class="badge err">${esc(t('badge.errs', { n: errs }))}</span>`;
     return `<tr>
       <td class="mono">${esc(m)}</td>
