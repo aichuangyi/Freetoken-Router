@@ -21,20 +21,19 @@ const I18N = {
   zh: {
     'nav.console': '概览', 'nav.models': '模型', 'nav.chat': '对话', 'nav.logs': '日志', 'nav.settings': '设置',
     'page.console': '概览', 'page.models': '模型', 'page.chat': '对话', 'page.logs': '日志', 'page.settings': '设置',
-    'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要界面令牌',
+    'pill.api': 'API', 'pill.live': '在线', 'pill.authOn': '鉴权开启', 'pill.authOff': '本机', 'pill.needToken': '需要管理口令',
     'token.placeholder': '访问令牌（设了 auth_token 时必填）',
     'foot.endpoint': '调用地址',
     'foot.copy': '复制', 'foot.copied': '已复制', 'foot.copyFail': '复制失败',
     'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
   'console.channels': '服务商',
     'settings.clientEntry': '客户端这样填',
-    'settings.clientAddr': '地址',
-    'settings.clientLan': '其他电脑用（地址 + Key）',
+    'settings.clientLocal': '本机访问', 'settings.clientOther': '其他设备访问',
+    'settings.clientApiKey': 'API Key', 'settings.clientKeyEmpty': '（点保存后生成）',
     'settings.clientLanMissing': '没探测到本机局域网地址，其他电脑请先用 ipconfig 查本机 IPv4 再拼 http://IP:端口/v1',
-    'settings.clientLanPending': '还没保存：点「保存并热重载」后，这里会显示其他电脑要填的「地址 + Key」',
-    'settings.clientModel': '模型',
-    'settings.clientKey': 'Key 随意填（未设访问令牌时）',
-    'settings.clientKeyLan': '上面那串粘到客户端：空格前是地址、空格后是 Key',
+    'settings.clientLanPending': '还没保存：点「保存」后，这里会显示其他设备要填的地址',
+    'settings.clientModel': '模型', 'settings.clientKeyHint': 'API Key 可随意填写',
+    'settings.clientRegister': '注册获取',
     'stat.requests': '总请求', 'stat.requestsHint': '累计（含失败）',
     'stat.daySuccess': '当日请求', 'stat.daySuccessHint': '今日累计（含失败）',
     'stat.okFail': '成功 {ok} · 失败 {fail}',
@@ -68,14 +67,12 @@ const I18N = {
     'settings.service': '服务', 'settings.listen': '访问范围', 'settings.port': '端口',
     'settings.listenLocal': '仅本机', 'settings.listenLan': '局域网其他设备也能访问',
     'settings.listenCustom': '配置里设的：{v}',
-    'settings.token': '访问令牌（留空不鉴权）', 'settings.openWindow': '启动时打开桌面窗口',
+    'settings.token': '访问令牌（必填）', 'settings.openWindow': '启动时打开桌面窗口',
     'settings.uiToken': '管理口令（可选）', 'settings.uiTokenPh': '只保存在本浏览器',
     'settings.uiTokenHint': '只有从局域网其他设备打开本界面时才需要填：填访问令牌（或另设的 admin_token）才能改配置。本机打开不需要。',
-    'settings.tokenRandom': '随机',
-    'settings.listenHint': '选局域网后，Windows 首次可能弹防火墙提示，要允许「专用网络」，否则别的电脑连不上。',
-    'settings.tokenHint': '局域网共享：其他电脑的客户端软件里，把「API Key」框填成这个值即可，客户端会自动带请求头，你不用手写',
+    'settings.tokenGen': '生成', 'settings.tokenPh': '点击生成令牌',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
-    'settings.save': '保存并热重载', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：',
+    'settings.save': '保存', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：', 'settings.tokenStale': '本机令牌已过期，正在自动重新加载…',
     'settings.delete': '删除', 'settings.name': '名称', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': '模型（逗号分隔）',
     'settings.rpm': 'RPM（0=不限）', 'settings.rpd': 'RPD（0=不限）', 'settings.tpm': 'TPM（0=不限）', 'settings.tpd': 'TPD（0=不限）',
@@ -95,7 +92,7 @@ const I18N = {
   'providers.enable': '启用', 'providers.enabled': '已启用',
   'providers.delete': '删除',
   'providers.models': '模型',
-  'providers.save': '保存并热重载',
+  'providers.save': '保存',
   'providers.modelAdd': '+ 添加模型',
   'providers.modelInputPh': '模型名，多个用逗号分隔',
   'providers.removeModel': '移除',
@@ -126,20 +123,19 @@ const I18N = {
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
     'page.console': 'Console', 'page.models': 'Models', 'page.chat': 'Chat', 'page.logs': 'Logs', 'page.settings': 'Settings',
-    'pill.api': 'API', 'pill.live': 'Live', 'pill.authOn': 'auth on', 'pill.authOff': 'local', 'pill.needToken': 'UI token required',
+    'pill.api': 'API', 'pill.live': 'Live', 'pill.authOn': 'auth on', 'pill.authOff': 'local', 'pill.needToken': 'admin password required',
     'token.placeholder': 'Access token (required if auth_token is set)',
     'foot.endpoint': 'Endpoint',
     'foot.copy': 'Copy', 'foot.copied': 'Copied', 'foot.copyFail': 'Failed',
     'console.sub': '{enabled}/{total} providers online · {models} models · endpoint {addr}',
     'console.channels': 'Providers',
     'settings.clientEntry': 'Fill in your client:',
-    'settings.clientAddr': 'Base URL',
-    'settings.clientLan': 'Other devices (address + key)',
+    'settings.clientLocal': 'This machine', 'settings.clientOther': 'Other devices',
+    'settings.clientApiKey': 'API Key', 'settings.clientKeyEmpty': '(generated on save)',
     'settings.clientLanMissing': 'No LAN address detected — run ipconfig on this machine and use http://IP:port/v1',
-    'settings.clientLanPending': 'Not saved yet: click “Save and hot reload” and the address + key for other devices will appear here',
-    'settings.clientModel': 'Model',
-    'settings.clientKey': 'Any key (no token set)',
-    'settings.clientKeyLan': 'Paste that into the client: URL before the space, key after',
+    'settings.clientLanPending': 'Not saved yet: click “Save” and the address for other devices will appear here',
+    'settings.clientModel': 'Model', 'settings.clientKeyHint': 'API Key can be any value',
+    'settings.clientRegister': 'Register',
     'stat.requests': 'Total requests', 'stat.requestsHint': 'all time, incl. failures',
     'stat.daySuccess': 'Requests today', 'stat.daySuccessHint': 'today, incl. failures',
     'stat.okFail': '{ok} ok · {fail} failed',
@@ -174,14 +170,12 @@ const I18N = {
     'settings.service': 'Service', 'settings.listen': 'Access scope', 'settings.port': 'Port',
     'settings.listenLocal': 'This machine only', 'settings.listenLan': 'Other LAN devices too',
     'settings.listenCustom': 'from config: {v}',
-    'settings.token': 'Access token (blank = no auth)', 'settings.openWindow': 'Open desktop window on start',
+    'settings.token': 'Access token (required)', 'settings.openWindow': 'Open desktop window on start',
     'settings.uiToken': 'Admin password (optional)', 'settings.uiTokenPh': 'stored in this browser only',
     'settings.uiTokenHint': 'Only needed when you open this UI from another device on the LAN: enter the access token (or a separate admin_token) to edit settings. Not needed on this machine.',
-    'settings.tokenRandom': 'Random',
-    'settings.listenHint': 'On first LAN start Windows may ask about the firewall — allow Private networks, otherwise other devices cannot connect.',
-    'settings.tokenHint': 'LAN sharing: paste this value into the API Key box of the client app on other PCs — the app sends the header itself',
+    'settings.tokenGen': 'Generate', 'settings.tokenPh': 'Click to generate',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
-    'settings.save': 'Save and hot reload', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ',
+    'settings.save': 'Save', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ', 'settings.tokenStale': 'Local token expired; reloading…',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': 'Models (comma separated)',
     'settings.rpm': 'RPM (0 = unlimited)', 'settings.rpd': 'RPD (0 = unlimited)', 'settings.tpm': 'TPM (0 = unlimited)', 'settings.tpd': 'TPD (0 = unlimited)',
@@ -201,7 +195,7 @@ const I18N = {
   'providers.enable': 'Enable', 'providers.enabled': 'Enabled',
   'providers.delete': 'Delete',
   'providers.models': 'Models',
-  'providers.save': 'Save and hot-reload',
+  'providers.save': 'Save',
   'providers.modelAdd': '+ Add model',
   'providers.modelInputPh': 'Model name, comma separated',
   'providers.removeModel': 'Remove',
@@ -252,6 +246,12 @@ function authHeaders() {
   return h;
 }
 
+// 本页面是否由本机打开（桌面窗口/本机浏览器）：本机时配置令牌以 config.json 为准
+function pageIsLoopback() {
+  const h = (location.hostname || '').toLowerCase();
+  return !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
 async function api(path, opts = {}) {
   const resp = await fetch(path, Object.assign({}, opts, { headers: authHeaders() }));
   const text = await resp.text();
@@ -298,6 +298,12 @@ function applyLanguage(next) {
   if (state.status) renderStatus(state.status);
   if (state.config) renderClientEntry();
   $('cfgLanguage').value = lang;
+  // 快捷切语言按钮的选中态与当前语言保持一致
+  document.querySelectorAll('[data-lang-set]').forEach((b) => {
+    const on = b.dataset.langSet === lang;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function applyTheme(next) {
@@ -385,7 +391,6 @@ function renderStatus(s) {
   const channels = s.channels || [];
   const enabled = channels.filter((c) => c.enabled).length;
 
-  $('footEndpoint').textContent = endpointUrl(s.address);
   $('verText').textContent = 'v' + (s.version || '');
 
   $('statCards').innerHTML = [
@@ -583,7 +588,10 @@ function renderProviderDetail() {
     ${upstreamReqUrl(ch.base_url) ? `<div class="hint pv-hint" id="pvRealReq">${esc(t('providers.realReq'))} ${esc(upstreamReqUrl(ch.base_url))}</div>` : ''}
 
     <div class="pv-form">
-      <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
+      <div class="pv-key-row">
+        <label>${t('settings.apiKeys')}<input data-k="api_key" value="${esc(ch.apiKey || '')}" spellcheck="false"></label>
+        ${PROVIDER_SITES[ch.name] ? `<button class="small pv-register" data-site="${esc(PROVIDER_SITES[ch.name])}">${esc(t('settings.clientRegister'))}</button>` : ''}
+      </div>
     </div>
 
     <div class="row pv-models-row">
@@ -622,6 +630,11 @@ function renderProviderDetail() {
   });
   const delBtn = box.querySelector('.pv-del');
   if (delBtn && !delBtn.disabled) delBtn.addEventListener('click', () => deleteProvider(ch.name));
+  const regBtn = box.querySelector('.pv-register');
+  if (regBtn) regBtn.addEventListener('click', () => {
+    const site = regBtn.dataset.site;
+    if (site) fetch('/api/open-url?url=' + encodeURIComponent(site), { method: 'POST', headers: authHeaders() }).catch(() => {});
+  });
   box.querySelector('.pv-madd').addEventListener('click', () => addModelToProvider(ch));
   box.querySelector('.pv-fetch').addEventListener('click', () => fetchModelList(ch));
   $('pvModelInput').addEventListener('keydown', (e) => {
@@ -931,6 +944,16 @@ function toggleLogsAuto() {
 // 客户端只认一个模型名，实际走哪个上游由网关按服务商顺序选择（对应 Go 侧 GatewayModelID）
 const GATEWAY_MODEL = 'freetoken-auto';
 
+// 服务商名称 → 官网首页地址（点击「注册获取」按钮时跳转）
+const PROVIDER_SITES = {
+  'tokenrouter': 'https://tokenrouter.com',
+  '天翼AI': 'https://www.teleai.com.cn',
+  'sensenova': 'https://www.sensetime.com',
+  'qiniu': 'https://www.qiniu.com',
+  'agnes': 'https://www.agnes-ai.cn',
+  'openrouter': 'https://openrouter.ai',
+};
+
 function clientBaseURL() {
   let host = (($('cfgListen') && $('cfgListen').value) || '127.0.0.1').trim();
   if (!host || host === '0.0.0.0' || host === '::') host = '127.0.0.1';
@@ -942,6 +965,13 @@ function clientBaseURL() {
 function isWildcardListen(listen) {
   const h = String(listen || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
   return !h || h === '0.0.0.0' || h === '::';
+}
+
+// 回环监听才不需要令牌：仅本机（127.0.0.1/localhost/::1/空）不对外暴露；
+// 通配或指定了网卡 IP 就是对外暴露，后端强制要求设令牌。
+function isLoopbackListen(listen) {
+  const h = String(listen || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  return !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
 }
 
 // 8 位大小写字母 + 数字：crypto.getRandomValues 不可用时退回 Math.random
@@ -958,9 +988,8 @@ function randomToken() {
   return out;
 }
 
-// 设置页里直接写清客户端怎么填，省得用户猜该选哪个模型。
-// 每个地址旁挂复制按钮，复制的就是界面显示的那串（看到的 = 复制的）。
-// 局域网模式给的是「地址 key」一整串：其他电脑一次粘贴就齐了，空格前是 Base URL、空格后是 Key。
+// 设置页里直接写清客户端怎么填：本机地址、其他设备地址、API Key、模型各一行，
+// 每行挂复制按钮，复制的就是界面显示的那串（看到的 = 复制的）。
 function renderClientEntry() {
   const el = $('clientEntry');
   if (!el) return;
@@ -971,22 +1000,22 @@ function renderClientEntry() {
     + (copyable ? `<button class="cp" type="button">${esc(t('foot.copy'))}</button>` : '')
     + `</span>`;
   let html = `<span class="ce-title">${esc(t('settings.clientEntry'))}</span>`
-    + item(t('settings.clientAddr'), `<code>${esc(clientBaseURL())}</code>`, true);
+    + item(t('settings.clientLocal'), `<code>${esc(clientBaseURL())}</code>`, true);
   if (lan) {
     // lan_ip 由后端在「已生效的通配监听」下探测返回：没保存过就是空，
     // 这时不能喊「没探测到」，得说清是还没生效，别让用户去查 ipconfig。
     const saved = !!(state.config && isWildcardListen(state.config.listen));
     const ip = saved ? ((state.config && state.config.lan_ip) || '') : '';
     if (ip) {
-      const url = `http://${ip}:${port}/v1`;
-      // 局域网必须设令牌（后端强制），所以这里一定有 key；没有就先只显示地址，别拼个假的
-      html += item(t('settings.clientLan'), `<code>${esc(key ? `${url} ${key}` : url)}</code>`, true);
+      html += item(t('settings.clientOther'), `<code>${esc(`http://${ip}:${port}/v1`)}</code>`, true)
+        + item(t('settings.clientApiKey'), `<code>${esc(key || t('settings.clientKeyEmpty'))}</code>`, !!key);
     } else {
       html += `<span class="ce-item"><span>${esc(t(saved ? 'settings.clientLanMissing' : 'settings.clientLanPending'))}</span></span>`;
     }
   }
-  html += item(t('settings.clientModel'), `<code>${esc(GATEWAY_MODEL)}</code>`, true)
-    + `<span class="ce-item">${esc(t(lan ? 'settings.clientKeyLan' : 'settings.clientKey'))}</span>`;
+  html += item(t('settings.clientModel'), `<code>${esc(GATEWAY_MODEL)}</code>`, true);
+  // 仅本机模式 API Key 可随意填；局域网模式必须填真实令牌，不显示此提示
+  if (!lan) html += `<span class="ce-item"><span class="ce-hint">${esc(t('settings.clientKeyHint'))}</span></span>`;
   el.innerHTML = html;
 }
 
@@ -1006,7 +1035,6 @@ async function loadConfig() {
   setListenValue(cfg.listen);
   $('cfgPort').value = cfg.port || 34567;
   $('cfgToken').value = cfg.auth_token || '';
-  $('tokenHint').hidden = !cfg.auth_token;
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
   renderClientEntry();
@@ -1052,6 +1080,10 @@ function configPayload() {
 }
 
 async function saveConfig() {
+  // 对外暴露却没令牌：后端会拒绝，当场补一个再提交（「保存」按钮的语义）
+  if (!isLoopbackListen($('cfgListen').value) && !$('cfgToken').value.trim()) {
+    $('cfgToken').value = randomToken();
+  }
   const cfg = configPayload();
   try {
     await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
@@ -1060,10 +1092,16 @@ async function saveConfig() {
     if (cfg.auth_token) localStorage.setItem('ftr_token', cfg.auth_token);
     else localStorage.removeItem('ftr_token');
     $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
-    $('tokenHint').hidden = !(cfg.auth_token || '');
     await loadStatus();
     await loadConfig(); // 重新拉配置：listen 改成通配后，客户端入口要跟着出局域网地址
   } catch (e) {
+    // 本机却令牌无效：浏览器里存的令牌过期了（config.json 改过令牌）——清掉重载，别让用户卡死
+    if (pageIsLoopback() && String(e.message || '').indexOf('invalid api key') >= 0) {
+      localStorage.removeItem('ftr_token');
+      $('cfgMsg').innerHTML = `<span class="badge warn">${t('settings.tokenStale')}</span>`;
+      setTimeout(() => location.reload(), 900);
+      return;
+    }
     $('cfgMsg').innerHTML = `<span class="badge err">${t('settings.saveFailed')}${esc(e.message)}</span>`;
   }
 }
@@ -1090,11 +1128,12 @@ $('cfgTheme').addEventListener('change', () => applyTheme($('cfgTheme').value));
 document.querySelectorAll('[data-theme-set]').forEach((b) => {
   b.addEventListener('click', () => applyTheme(b.dataset.themeSet));
 });
-$('footCopy').addEventListener('click', () => copyText($('footEndpoint').textContent.trim(), $('footCopy')));
-$('tokenCopy').addEventListener('click', () => copyText($('cfgToken').value.trim(), $('tokenCopy')));
+document.querySelectorAll('[data-lang-set]').forEach((b) => {
+  b.addEventListener('click', () => applyLanguage(b.dataset.langSet));
+});
 
-// 随机生成 8 位字母数字访问令牌
-$('tokenRandom').addEventListener('click', () => {
+// 令牌一栏的「生成」：每次点击随机生成一个 8 位码，下方客户端入口的 API Key 同步更新
+$('tokenGen').addEventListener('click', () => {
   $('cfgToken').value = randomToken();
   renderClientEntry();
 });
@@ -1108,6 +1147,13 @@ function refreshUiTokenRow() {
 }
 refreshUiTokenRow();
 
+// 访问令牌一栏只在对外暴露时出现：仅本机根本不需要令牌，
+// 摆在那里只会让人以为不填就出大事。
+function refreshTokenRow() {
+  $('tokenRow').hidden = isLoopbackListen($('cfgListen') ? $('cfgListen').value : '');
+}
+refreshTokenRow();
+
 // 下拉只有「仅本机 / 局域网」两项，但配置里可能是手改的别的地址（比如指定网卡 IP）：
 // 这种情况补一个选项原样显示，绝不擅自把用户的配置改写成本机。
 function setListenValue(v) {
@@ -1120,20 +1166,13 @@ function setListenValue(v) {
     sel.appendChild(o);
   }
   sel.value = val;
-  refreshListenHint();
+  refreshTokenRow();
 }
 
-// 选了局域网才提示防火墙：这是真的会拦人的一步
-function refreshListenHint() {
-  $('listenHint').hidden = !isWildcardListen($('cfgListen').value);
-}
-
-// 切到局域网：没有令牌就当场生成一个（后端不给没有令牌的局域网监听放行）
+// 切访问范围：令牌不在这里当场生成——输入框留着空并提示「点保存生成」，
+// 点令牌一栏的「保存」（或页面底部的保存按钮）时空值会自动补一个再提交
 $('cfgListen').addEventListener('change', () => {
-  if (isWildcardListen($('cfgListen').value) && !$('cfgToken').value.trim()) {
-    $('cfgToken').value = randomToken();
-  }
-  refreshListenHint();
+  refreshTokenRow();
   renderClientEntry();
 });
 $('cfgPort').addEventListener('input', renderClientEntry);
@@ -1175,8 +1214,12 @@ applyTheme(localStorage.getItem('ftr_theme') || 'dark');
 async function bootstrap() {
   try {
     const cfg = await api('/api/config');
-    // 本机可直接读到 auth_token；远程访问时读不到，用设置页填的界面令牌
-    if (!state.token && cfg.auth_token) state.token = cfg.auth_token;
+    // 本机令牌真值在 config.json；远程访问读不到，用设置页填的界面令牌
+    // 本机：config.json 是令牌的真值，浏览器里存的可能是改令牌前的旧值——以服务端为准
+    if (pageIsLoopback() && cfg.auth_token) {
+      state.token = cfg.auth_token;
+      localStorage.setItem('ftr_token', cfg.auth_token);
+    } else if (!state.token && cfg.auth_token) state.token = cfg.auth_token;
     if (cfg.language) applyLanguage(cfg.language);
     if (cfg.theme) applyTheme(cfg.theme);
   } catch (e) {

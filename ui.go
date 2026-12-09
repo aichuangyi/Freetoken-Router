@@ -4,7 +4,9 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -512,4 +514,53 @@ func (s *Server) handleAPIOpenConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "path": abs})
+}
+
+// ---------- /api/open-url（需鉴权） ----------
+
+// handleAPIOpenURL 用系统默认浏览器打开 URL（注册页面等），不依赖 WebView2。
+// 安全：仅 POST；URL 严格校验（scheme∈{http,https}、host 非空、无控制字符）；
+// Windows 用 rundll32（不经过 cmd，杜绝 & | ^ 命令注入）。
+func (s *Server) handleAPIOpenURL(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.adminAuthorized(r) {
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	raw := r.URL.Query().Get("url")
+	if raw == "" {
+		writeErrJSON(w, http.StatusBadRequest, "invalid url")
+		return
+	}
+	// 严格校验：只允许 http/https，拒绝含控制字符或空白的 URL
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		writeErrJSON(w, http.StatusBadRequest, "invalid url")
+		return
+	}
+	for _, c := range raw {
+		if c < 0x20 || c == 0x7f {
+			writeErrJSON(w, http.StatusBadRequest, "invalid url")
+			return
+		}
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		// rundll32 不经过 cmd：& | ^ 等字符原样传给浏览器，不会被 shell 解释
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", raw)
+	case "darwin":
+		cmd = exec.Command("open", raw)
+	default:
+		cmd = exec.Command("xdg-open", raw)
+	}
+	if err := cmd.Start(); err != nil {
+		writeErrJSON(w, http.StatusInternalServerError, "打不开页面："+err.Error())
+		return
+	}
+	log.Printf("[open-url] opened %s", raw)
+	writeJSON(w, map[string]any{"ok": true})
 }

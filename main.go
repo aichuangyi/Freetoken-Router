@@ -43,6 +43,7 @@ func main() {
 	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
 	mux.HandleFunc("/api/models", srv.handleAPIModels)
 	mux.HandleFunc("/api/open-config", srv.handleAPIOpenConfig)
+	mux.HandleFunc("/api/open-url", srv.handleAPIOpenURL)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),
@@ -86,10 +87,12 @@ func main() {
 
 	printBanner(cfg)
 
-	url := fmt.Sprintf("http://%s/", cfg.Address())
+	// 桌面窗口始终用 127.0.0.1 打开：0.0.0.0/:: 是监听地址不是连接地址，WebView2 打不开。
+	// 通配监听包含回环，所以 127.0.0.1 一定能连上。
+	url := fmt.Sprintf("http://127.0.0.1:%d/", cfg.Port)
 	if openBrowserEnabled(cfg) {
 		// 等端口真正就绪再开窗口，否则首帧可能连不上
-		if err := waitReady(cfg.Address(), 5*time.Second); err != nil {
+		if err := waitReady(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 5*time.Second); err != nil {
 			log.Printf("[ui] 服务尚未就绪：%v（仍然尝试打开界面）", err)
 		}
 		log.Printf("[ui] 正在打开桌面窗口 %s", url)
@@ -138,10 +141,18 @@ func openInBrowser(url string) {
 
 func printBanner(cfg *Config) {
 	addr := cfg.Address()
+	// 通配监听（0.0.0.0/::）时 0.0.0.0 不是可连接地址：
+	// 控制台改展示探测到的局域网地址，探测不到就退回 127.0.0.1，绝不显示连不上的地址。
+	if isWildcardListen(cfg.Listen) {
+		if ip := lanIPv4(); ip != "" {
+			addr = fmt.Sprintf("%s:%d", ip, cfg.Port)
+		} else {
+			addr = fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+		}
+	}
 	log.Println("========================================")
 	log.Printf("  FreeToken Router v%s - 免费大模型聚合网关", Version)
-	log.Println("========================================")
-	log.Printf("  桌面窗口: http://%s/", addr)
+	log.Printf("  桌面窗口: http://127.0.0.1:%d/", cfg.Port)
 	log.Printf("  API 端点: http://%s/v1/chat/completions", addr)
 	if cfg.AuthToken != "" {
 		log.Println("  鉴权:     已开启（Authorization: Bearer <auth_token>）")

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeToken Router</title>
-<link rel="stylesheet" href="/ui/style.css?v=0.5.34">
+<link rel="stylesheet" href="/ui/style.css?v=1.0.0">
 </head>
 <body>
 <div class="app">
@@ -18,16 +18,13 @@
       <button class="nav" data-page="settings"><span class="ico">⚙</span><span data-i18n="nav.settings">Settings</span></button>
     </nav>
     <div class="side-foot">
-      <div class="kv foot-label">
-        <span data-i18n="foot.endpoint">调用地址</span>
-        <button type="button" class="cp" id="footCopy" data-i18n="foot.copy" title="复制">复制</button>
-      </div>
-      <div class="addr-row"><b id="footEndpoint">—</b></div>
       <div class="ver-row">
         <span class="ver" id="verText"></span>
         <span class="theme-quick">
           <button type="button" class="tq" data-theme-set="light" data-i18n-title="theme.light" title="亮色">☀</button>
           <button type="button" class="tq" data-theme-set="dark" data-i18n-title="theme.dark" title="暗色">☾</button>
+          <button type="button" class="tq" data-lang-set="zh" title="中文">中</button>
+          <button type="button" class="tq" data-lang-set="en" title="English">EN</button>
         </span>
       </div>
     </div>
@@ -163,31 +160,26 @@
             </select>
           </label>
           <label><span data-i18n="settings.port">端口</span><input id="cfgPort" type="number"></label>
-          <label><span data-i18n="settings.token">访问令牌（留空不鉴权）</span>
-            <span class="token-line"><input id="cfgToken" type="text"><button type="button" class="cp" id="tokenRandom" data-i18n="settings.tokenRandom">随机</button></span>
+          <label id="tokenRow"><span data-i18n="settings.token">访问令牌（必填）</span>
+            <span class="token-line"><input id="cfgToken" type="text" data-i18n-ph="settings.tokenPh" placeholder="点击生成令牌"><button type="button" class="cp" id="tokenGen" data-i18n="settings.tokenGen">生成</button></span>
           </label>
           <div id="uiTokenRow" class="span-all" hidden>
             <label><span data-i18n="settings.uiToken">管理口令（可选）</span><input id="cfgUiToken" type="password" data-i18n-ph="settings.uiTokenPh" placeholder="只保存在本浏览器"></label>
             <span class="hint-row"><span data-i18n="settings.uiTokenHint"></span></span>
           </div>
         </div>
-        <div class="hint-row" id="listenHint" hidden><span data-i18n="settings.listenHint"></span></div>
         <div class="client-entry" id="clientEntry"></div>
-        <div id="tokenHint" class="hint-row" hidden>
-          <span data-i18n="settings.tokenHint"></span>
-          <button type="button" class="cp" id="tokenCopy" data-i18n="foot.copy">复制</button>
-        </div>
         <label class="check"><input type="checkbox" id="cfgOpenBrowser"> <span data-i18n="settings.openWindow">启动时打开桌面窗口</span></label>
 
 
         <div class="row">
-          <button id="cfgSave" class="primary" data-i18n="settings.save">保存并热重载</button>
+          <button id="cfgSave" class="primary" data-i18n="settings.save">保存</button>
           <span id="cfgMsg"></span>
         </div>
       </section>
     </div>
   </main>
 </div>
-<script src="/ui/app.js?v=0.5.34"></script>
+<script src="/ui/app.js?v=1.0.0"></script>
 </body>
 </html>

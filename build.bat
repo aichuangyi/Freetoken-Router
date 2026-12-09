@@ -30,7 +30,10 @@ if not exist "dist\config.json" (
 )
 
 copy /y "README.md" "dist\README.md" >nul
-echo [INFO] copied README.md to dist.
+copy /y "README.en.md" "dist\README.en.md" >nul
+copy /y "CHANGELOG.md" "dist\CHANGELOG.md" >nul
+copy /y "LICENSE" "dist\LICENSE" >nul
+echo [INFO] copied docs to dist.
 
 echo.
 echo [OK] dist\FreeTokenRouter.exe
