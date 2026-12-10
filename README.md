@@ -1,22 +1,8 @@
 # FreeToken Router - 免费大模型聚合网关
 
-中文 | [English](README.en.md) · 完整版本历史见 [CHANGELOG.md](CHANGELOG.md)
+中文 | [English](README.en.md) · [配置详解](docs/CONFIG.md) · [运行数据与探针](docs/OPERATIONS.md) · [编译与测试](docs/BUILD.md) · 版本历史见 [CHANGELOG.md](CHANGELOG.md)
 
 绿色版，单文件 exe，解压即用。双击 `FreeTokenRouter.exe` 打开**独立桌面窗口**（WebView2 内核，没有浏览器地址栏），本地起一个 OpenAI 兼容服务（默认 `127.0.0.1:34567`），把多个免费渠道的 key 聚合起来，按你配置的服务商顺序路由。
-
-## 目录结构
-
-| 路径 | 用途 |
-|---|---|
-| `dist/` | **你的工作目录**：含真实 key、stats、日志；不要外发 |
-| 发布包 | `FreeTokenRouter-v<版本>.zip`（版本号与程序一致，由 `pack.bat` 从 `version.go` 生成）：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
-| `README.en.md` | 英文说明（English README） |
-| `CHANGELOG.md` | 完整版本历史 |
-| `*.go` / `go.mod` | 源码（Go 1.23；桌面窗口用纯 Go 的 WebView2 绑定，无 CGO） |
-| `config.json` | 配置模板（占位 key），编译时复制到 `dist/` |
-| `build.bat` | 编译脚本，输出到 `dist/FreeTokenRouter.exe` |
-| `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v<版本>.zip`（干净发布包，版本号自动取自 version.go） |
-| `*_test.go` | 单元测试与集成测试 |
 
 ## 快速开始
 
@@ -33,16 +19,12 @@
 | 页签 | 作用 |
 |---|---|
 | Console | 总请求成功数、当日成功数、启用渠道数；已启用渠道按总请求数动态排名，两行显示模型数量、成功率、首 token、当日请求与占比（停用渠道不显示） |
-| Models | 左侧服务商列表，右侧该服务商的模型清单、实测 TTFT / TPS 与失败次数。**不展示额度**：各厂商重置窗口与各模型消耗倍率都不同，算不出准数（详见「额度为什么不在界面上显示」）。窗口拉窄时列表收成窄条、表格折行，右侧配置始终和列表并排可见（不会掉到列表下面），极窄（≤520px）时列表改成顶部胶囊条、详情占满整行；任何宽度都不会出现横向滚动条 |
+| Models | 左侧服务商列表，右侧该服务商的模型清单、实测 TTFT / TPS 与失败次数。窗口拉窄时列表收成窄条、表格折行，右侧配置始终和列表并排可见；任何宽度都不会出现横向滚动条 |
 | Chat | 选网关模型 `freetoken-auto`（按服务商顺序自动选）或具体模型直接发消息；显示实际路由到的渠道、耗时与响应，支持流式 |
 | Logs | 查看 `freetoken-router.log` 最近 300 行，可 2 秒自动刷新 |
-| Settings | 图形化增删服务商、填 API Key 与模型清单；选择界面语言（中/英）、主题（暗/亮）；远程访问时填管理口令（只存本浏览器）；保存后立即热重载（端口改动需重启）。配额上限（`rpm/rpd/tpm/tpd`）不在界面上，需要时手改 `config.json` |
+| Settings | 图形化增删服务商、填 API Key 与模型清单；选择界面语言（中/英）、主题（暗/亮）；保存后立即热重载（端口改动需重启）；配额上限（`rpm/rpd/tpm/tpd`）不在界面上，需要时手改 `config.json` |
 
-窗口依赖系统 WebView2 运行时（Windows 10/11 一般随 Edge 自带）；运行时缺失时会自动回落到系统浏览器，功能不受影响。关闭窗口即退出程序。`config.json` 里 `"open_browser": false` 可改为无窗口后台运行。
-
-程序图标：深蓝渐变底 + 青绿渐变的「空心圆环 + 三条辐射辐条」枢纽图形（网关聚合多渠道的意象），已嵌入 exe，标题栏、任务栏和资源管理器都会显示。图标源文件在 `assets/icon.ico`（由 `assets/gen_icon.ps1` 绘制），嵌入资源由 `app.manifest` + `rsrc_windows_amd64.syso` 提供；改动图标后重新生成并构建：`rsrc -arch amd64 -manifest app.manifest -ico assets/icon.ico -o rsrc_windows_amd64.syso`，再 `go build`。
-
-exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写入同目录 `freetoken-router.log`。
+窗口依赖系统 WebView2 运行时（Windows 10/11 一般随 Edge 自带）；运行时缺失时会自动回落到系统浏览器，功能不受影响。关闭窗口即退出程序。`config.json` 里 `"open_browser": false` 可改为无窗口后台运行。程序图标已嵌入 exe（深蓝渐变底 + 青绿渐变的「空心圆环 + 三条辐射辐条」枢纽图形），改动图标见 [docs/BUILD.md](docs/BUILD.md)。
 
 ## 路由：按服务商顺序
 
@@ -52,133 +34,16 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 同一家服务商内部按实测数据挑模型：请求样本攒够门槛的先参与排序，之后**错误率优先于速度与负载**（又稳又慢的不该被快但常坏的压过去），错误率同档再按负载摊平，最后才看首 token；样本不够的模型保持配置顺序垫后（冷启动）。这些都是实测数据，不需要手填。
 
-## 上下文窗口与最大输出
+## 配置（摘要）
 
-客户端里那两栏（上下文窗口 / 最大输出）只是**安全下限**，不用跟着上游改：
-
-- 填「上下文 64000」「最大输出 8192」就够 —— 它们只决定客户端自己什么时候开始截断对话；
-- 到底能不能发，由网关按**本次请求的真实大小**和**候选模型的实际窗口**判断。
-
-真实窗口是个变数：免费档 128k 用完就换下一家，下一家可能只有 64k。所以网关做四件事：
-
-1. **按模型记窗口**（`channel.model_limits`，形如 `{"m": {"context": 128000, "max_out": 8192}}`）。
-   在模型页点「拉取模型清单」时，上游 `/v1/models` 报的 `context_length`、
-   `top_provider.max_completion_tokens` 会自动写进去；拿不到就手填，留空 = 未知（不拦截）。
-2. **装不下的候选直接跳过**：按 `messages` 估算大小（中文约 1 token/字，英文约 4 字符/token），
-   超过某个候选的 `context` 就不去试它，省掉一次注定失败的 400。
-3. **钳制输出长度**：客户端要 `max_tokens: 64000`、这个候选只给 4096，发出去就是 4096。
-   只在 `max_out` 已知时才钳 —— 未知就原样透传，免得把正常回答截短。
-4. **从错误里学**：上游仍然回「context length / too long」时，把这次的请求大小记成该模型上限
-   （只改内存、不写回 `config.json`，重启即忘）。这类错误**不算模型故障**，不会让它进冷却。
-
-全部候选都装不下时直接回 **400**，写明「大约要多少 / 最大只有多少」，而不是含糊的 503；
-`GET /v1/models` 的 `context_length` 报的是所有候选里**最小**的那个 —— 客户端照它截断，
-下一条请求落到小窗口候选时才不会炸。
-
-## 失败与重试
-
-一次请求最多尝试 3 个候选，只有还没向客户端写过任何字节时才会切换：
-
-| 上游状态 | 处理 |
-|---|---|
-| 连接失败 / 408 / 425 / 429 / 5xx / 522 / 524 / 529 | 记为渠道故障，换下一个候选 |
-| 401 / 403 | 禁用该 key（`stats.json` 标记 `disabled`），换下一个候选 |
-| 429 | 该 key 冷却 20 秒，换下一个候选 |
-| 400 / 404 / 422 等 | 请求自身问题，**原样回传**，不惩罚渠道 |
-| 200 但响应体是 `{"error":...}` | 未提交 header 前换下一个候选 |
-
-流式请求会先校验首帧再提交 header，所以"上游 200 但首帧报错"也能降级。一旦开始向客户端推流，中途断流无法换渠道，只能结束。
-
-## 配置说明
-
-```json
-{
-  "listen": "127.0.0.1",
-  "port": 34567,
-  "auth_token": "",
-  "channels": [
-    {
-      "name": "openrouter",
-      "base_url": "https://openrouter.ai/api/v1",
-      "api_key": "${OPENROUTER_KEY}",
-      "models": ["model-a", "model-b"],
-      "enabled": true,
-      "rpm": 15,
-      "rpd": 1500,
-      "tpm": 0,
-      "tpd": 0,
-      "model_quotas": {
-        "model-b": { "rpd": 50, "tpd": 100000 }
-      }
-    }
-  ]
-}
-```
-
-- **`listen` / `port`**：监听地址与端口。默认只监听回环；改成 `0.0.0.0` 暴露到局域网时**必须设置 `auth_token`**，否则程序拒绝启动并提示原因。`admin_token` 只管 `/api/*`，顶替不了 `auth_token`——否则同网段任何人都能无声消耗你的额度
-- **`auth_token`**：客户端口令，交给 Cherry Studio 等客户端当 API Key 用；留空则 `/v1/*` 不校验。**不要**把它当管理员口令用
-- **`admin_token`**：管理员口令，保护 `/api/config`、`/api/status`、`/api/logs` 等界面接口；留空时回落用 `auth_token`
-- **`api_key`**：这个服务商的 API Key，**一个服务商只需要一把 key**——同一账号下的多把 key 共用同一份额度，多填不会多出额度，只会让配置、调度和界面都变复杂，所以程序只支持一把。旧配置里的 `api_keys` 数组会在加载时只保留第一把（其余丢弃，保存时不再写回）。支持 `${ENV_VAR}` 占位（如 `"${OPENROUTER_KEY}"`），配置文件里保留占位字面量、只在发请求时展开，所以在界面点保存不会把它落成明文；形似模板占位（`你的_`、`your_`、`xxx` 等）的 key 会被忽略并使该渠道停用
-- **`rpm` / `rpd` / `tpm` / `tpd`**：这个服务商那把 key 的每分钟请求数 / 每天请求数 / 每分钟 token / 每天 token 上限，`0` 表示不限。**路由前先按配额过滤**，用尽就换下一个候选（换模型或换服务商）。日窗口按 **UTC 日期**归零（OpenRouter、OpenAI 等主流服务商的免费额度都是 UTC 零点重置）
-- **`model_quotas`**：按模型覆盖额度，键是模型名、值同 `rpm/rpd/tpm/tpd`，**没写的字段不加模型级限制**。两层同时生效：key 级是全渠道所有模型共享的那份，模型级只在该模型维度单独计 —— 所以 `{ "rpd": 50 }` 的意思是「这个模型在此渠道下每天最多 50 次，且不吃别的模型的额度」。模型级计数**只在内存里**，重启后当天进度清零（宁可多试几次再吃 429，也不虚报可用）
-
-> **额度为什么不在界面上显示**（v0.5.8 起）：各家免费额度的**重置窗口不一样**（有的每 5 小时滚动一次、有的按 UTC 每日、有的按月），**同一个 key 下不同模型的消耗倍率也不同**，而上游并没有统一的「查剩余额度」接口。所以任何「剩余额度」数字都只能靠猜——宁可不说，也不摆一张不准的表。界面上因此不再出现额度区块；`rpm/rpd/tpm/tpd/model_quotas` 仍然照旧生效（它们限的是「我们自己别超」，不是「宣称上游还有多少」），真实余量请去各家控制台看。以后要展示就接各家自己的用量接口再说。
-
-### 内置服务商（模板自带，界面上不可删除）
-
-| 名称 | Base URL | 备注 |
-|---|---|---|
-| `openrouter` | `https://openrouter.ai/api/v1` | 需自己填模型名 |
-| `sensenova`（商汤） | `https://token.sensenova.cn/v1` | 需自己填模型名 |
-| `agnes` | `https://api.agnes-ai.cn/v1` | 需自己填模型名 |
-| `tokenrouter` | `https://api.tokenrouter.com/v1` | 需自己填模型名 |
-| `qiniu`（七牛云） | `https://api.qnaigc.com/v1` | 需自己填模型名 |
-
-模板里 5 个内置服务商的 `api_key` 与 `models` 故意留空（空 key 或空模型的服务商会自动停用，不会造成"看着在线、一发就失败"）。填法：打开「模型」页 → 左侧选中服务商 → 右侧填 `API Keys`（一个服务商填一把） → 在「模型」区点「拉取模型清单」自动获取上游模型（拉不到时用「+ 添加模型」手填）→ 点「保存」。要加清单外的服务商，点左侧列表最下边的「+ 添加自定义服务商」。
-
-## 统计数据
-
-运行后生成 `stats.json`（原子写入：先写 `.tmp` 再 rename）：
-
-- 模型维度：流式 TTFT、非流式 TTFB、TPS、请求数、错误数、连续失败、冷却截止、累计 token
-- key 维度：当日请求数 / token 数、冷却、是否禁用（只存 key 的哈希，不存明文）
-- 延迟用滑动平均（α=0.2），越用越准
-- 连续失败 2 次开始冷却（30s 起指数退避，上限 5 分钟），成功即清零；冷却到期后的第一个请求相当于探针
-- token 优先取上游 `usage.completion_tokens`，缺失时按字符数估算（流式约 3 字符/token）
-- **两套口径，界面上分开写清**：
-  - `totals` / `daily`（首页卡片「总请求」「当日请求」）按**客户端请求**计：一次请求只算一次，成功或失败各记一笔；被冷却/配额拒绝、上游全部失败、404 之类都算失败
-  - `models` / `keys`（渠道卡片、模型行）按**上游尝试**计：一次客户端请求可能换多个候选，每次真正打到上游的尝试各记一次，所以尝试数可以大于客户端请求数
-
-## 热重载
-
-修改 `config.json` 后约 1 秒内自动生效（服务商、key、配额）。端口和监听地址改动需要重启。
-
-## 自动更新
-
-程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本（`FTR_UPDATE_API` 可把查询地址指到别处，仅用于联调）。自动更新前会先弹提示框告知新版本：点「确定」立即更新并重启使用最新版；点「取消」本次不更新，同时后台先把更新包下载好，下次启动软件时在开界面前直接换上最新版——打开即是新版，不再「先跑一遍旧版、过一会又重启」（不再弹窗）；手动「立即更新」不弹窗。发现新版即下载发布包、取 `FreeTokenRouter.exe` 自替换并重启：`config.json` 与统计原地不动，升级不用重新配置。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
-
-- **自动检查节流**：`auto_update` 默认开启（`config.json` 根对象可关）；同一版本 24 小时内只自动尝试一次，失败不会每次启动都重来
-- **取消即预下载**：点「取消」后台静默把更新包下载到 exe 旁的 `FreeTokenRouter.exe.pending`（失败不打扰，下次启动重试）；下次启动在开界面前校验通过即替换并重启，打开即是最新版；包损坏或没有待更新标记则清掉按普通流程走
-- **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；GitHub 还报 SHA256 digest，有则逐字节比对（防同长度替换）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份
-- **重启**：新进程配置加载通过即写就绪标记，旧进程看到标记立刻退出让出端口；正常启动（非重启）bind 成功后清理 `.old`，重启进程保留 `.old` 到下次正常启动——新版本还没证明健康，先删了再失败就只剩重新下载一条路；bind 失败则新进程自己回滚 `.old` 后安静退出
-- **回退**：更新后如果新版本有问题，把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 即可恢复旧版（旧进程已退出，需手动重启）
-- **杀软误报**：自替换 exe 在部分杀软上可能触发误报，添加信任即可；程序本身不含任何恶意代码
-- **API**：`GET /api/update`（本机免口令，1 分钟内复用结果）、`POST /api/update`（需管理员口令）
+- 配置文件是 `dist/config.json`，界面「模型」页保存的就是它；改完约 1 秒内自动生效（服务商、key、配额），端口和监听地址改动需要重启
+- `auth_token` 是客户端口令（留空则 `/v1/*` 不校验）；`admin_token` 只管 `/api/*` 管理接口，顶替不了 `auth_token`
+- 把 `listen` 改成 `0.0.0.0` 对外提供服务时**必须设置 `auth_token`**，否则程序拒绝启动并说明原因
+- 一个服务商只需要一把 `api_key`；支持 `${ENV_VAR}` 占位。**完整字段说明、内置服务商清单、上下文窗口判断、失败重试策略见 [docs/CONFIG.md](docs/CONFIG.md)**
 
 ## 体检探针
 
-启动时会自动对**每个已启用服务商的每个已配置模型**发一次极小的真实请求（`max_tokens: 16`，提示词 `ping`），回答「今天这些渠道还能不能用」。界面自 v0.5.1 起不展示体检结果，要看结果或立即复扫请调 `POST /api/probe`。
-
-- **触发时机**：软件启动自动扫一轮；其他时候不扫。要重新确认就调 `POST /api/probe`（重启程序也会复扫）
-- **结果分类**：可用 / key 无效 / 限流 / 模型不存在 / 空响应 / 上游故障 / 请求被拒 / 超时 / 网络错误 / 未探测
-- 「模型不存在」不只按 404 判定，还会扫 `error.message` 里的 `invalid model`、`does not exist`、`model_not_found` 等关键词 —— 聚合类服务商常把不存在的模型回成 400 或 403
-- `200` 但 `choices` 为空、且没有 `usage.completion_tokens` 的记作「空响应」而不是可用（推理模型在 `max_tokens` 太小时正是这样）
-- `400` 且错误信息提到 `max_tokens` / `max_completion_tokens` 的视为**可用**（只是这个网关不接受该参数），不会把好渠道标红
-- **隔离边界**：探针只写 `probe` 结果和 key 级配额（`quota.Reserve` / `CoolKey` / `DisableKey`），**不碰** `ModelStats`（`req_total` / `consec_fails` / 模型冷却）。所以它不改变路由排序，不会出现「探针误判 → 好渠道被系统性跳过」；反过来，探针消耗的额度是真的，必须记账
-- 用 `${ENV_VAR}` 管 key 的用户不受影响：探针在发请求时才展开变量，展开为空则该 key 记为「未探测」并跳过
-- 结果存在 `stats.json` 的 `probe` 字段，只走 API：`GET /api/probe` 看最近结果，`POST /api/probe`（可带 `?channel=名称`）立即复扫。**界面不再显示体检结果**（v0.5.1 起，避免给普通用户塞一个看不出用处的「未体检」）
-
-可选配置（`config.json` 根对象里的 `probe` 段，字段全部可省略；下面是片段，不是完整文件）：
+启动时会对每个已启用服务商的每个模型发一次极小真实请求（`max_tokens: 16`，提示词 `ping`）确认渠道可用；界面不展示结果，只走 API：`GET /api/probe` 看最近结果、`POST /api/probe` 立即复扫。可选配置（在 `config.json` 根对象里，字段全部可省略；下面是片段，不是完整文件）：
 
 ```json
 {
@@ -190,86 +55,24 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 }
 ```
 
-不想让程序发探针请求，就把 `"enabled"` 设为 `false`。
+不想让程序发探针请求，就把 `"enabled"` 设为 `false`。完整说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
-## 编译
+## 自动更新
 
-需要 Go 1.23+，双击 `build.bat`，或：
+程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本。自动更新前会先弹提示框告知新版本：点「确定」立即更新并重启使用最新版；点「取消」本次不更新，同时后台先把更新包下载好，下次启动软件时在开界面前直接换上最新版——打开即是新版，不再「先跑一遍旧版、过一会又重启」（不再弹窗）；手动「立即更新」不弹窗。`config.json` 与统计原地不动，升级不用重新配置。
 
-```bash
-set CGO_ENABLED=0
-set GOOS=windows
-set GOARCH=amd64
-go mod download
-go build -ldflags "-s -w -H windowsgui" -o dist/FreeTokenRouter.exe .
-```
-
-产物单 exe（GUI 子系统，双击不弹控制台），输出到 `dist/`，与 `config.json` 一起就是最终交付文件夹。窗口依赖系统 WebView2 运行时，缺失时自动回落到浏览器。
-
-## 测试
-
-```bash
-gofmt -l .
-go vet ./...
-go test ./...
-go test -race ./...   # 需要 cgo，见下方「竞态检测」
-```
-
-覆盖：429 降级重试、流式首帧报错重试、null 请求体拒绝、多模态 content 透传、4xx 不重试、auth_token 校验、RPD 配额用尽、冷却跳过、顺序与排序、两级额度（key 级 / key+model 级）隔离与并发压测。
-
-### 端到端冒烟（无需真实 key）
-
-```bash
-go test -run TestSmoke -v
-```
-
-`smoke_test.go` 在进程内起一个 mock OpenAI 上游（强模型慢 250ms / 快模型 20ms，校验 Bearer key，支持流式），逐条驱动网关，断言每条请求实际由哪个模型服务：
-
-| 用例 | 期望 |
-|---|---|
-| `freetoken-auto` | dead 渠道连接失败后降级到 `up` 的第一个模型 |
-| `model=auto` | 别名同样按服务商顺序 |
-| 流式请求 | 返回 200 且 body 是合法 SSE |
-| 指定模型名 `fast-m` | 直连该模型 |
-| 指定模型名 `strong-m` | dead 也有它但连不上，降级到 `up:strong-m` |
-Go 版全部跑 `httptest`，不写 `stats.json`、不占端口；若想对已构建的 exe 做黑盒验证，`python tools/smoke.py` 仍可用（会复制 exe 到临时目录并额外校验 `stats.json` 生成）。
-
-### 竞态检测（-race）
-
-`-race` 需要 cgo，Windows 上要一个 gcc 兼容的 C 编译器。本机无 gcc 时可用 llvm-mingw 的 `clang`（解包后无需安装）：
-
-```powershell
-$env:PATH = "<llvm-mingw>\bin;$env:PATH"
-$env:CGO_ENABLED = "1"
-$env:CC = "<llvm-mingw>\bin\clang.exe"
-go test -race -count=1 ./...
-```
-
-`concurrency_test.go` 会起 100 个 goroutine 同抢一个模型的额度，既查数据竞争，也断言计数精确对上（请求数与 token 数不能丢、不能重复记）。
-
-## 状态页
-
-浏览器打开 `http://127.0.0.1:34567/`（双击 exe 默认直接开桌面窗口）查看运行状态。
-
-接口鉴权：来自本机回环地址的 `/api/status`、`/api/config`、`/api/logs` 免鉴权；把 `listen` 改成 `0.0.0.0` 暴露到局域网后，这些管理接口要求 `Authorization: Bearer <admin_token>`（未设置 `admin_token` 时回落用 `auth_token`；两者都为空则直接拒绝启动）。`/v1/*` 客户端接口始终只校验 `auth_token`。远程访问时在界面「设置 → 管理口令（可选）」里填一次口令即可，口令只存在本浏览器，不会写回 `config.json`。
+发布包下载后由程序自替换 exe 并重启：字节数与 SHA256 双校验防篡改，替换前留 `.old` 备份，新版本有问题就把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 恢复旧版。杀软对自替换 exe 可能误报，添加信任即可。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
 
 ## 已知限制
 
 - 端口/监听地址改动需重启（渠道配置可热重载）
 - 流式已改为「首个含 content 的帧」才向客户端写响应头（首帧只带 role、或上游直接回 JSON 错误时会换候选），但一旦写出仍无法再换渠道
-- 体检只在软件启动时跑一轮，不自动重扫；程序长期挂着时结果会变旧（界面从 v0.5.1 起不显示体检结果，需要时看 `GET /api/probe`，或 `POST /api/probe` 立即复扫）
+- 体检只在软件启动时跑一轮，不自动重扫；程序长期挂着时结果会变旧（需要时看 `GET /api/probe`，或 `POST /api/probe` 立即复扫）
 
 ## 尚未实现
 
-- [ ] 启动时自动跑测试题给渠道打分
 - [ ] 支持 `/v1/embeddings` 等端点
 - [ ] Linux / macOS 交叉编译
-- [ ] 非回环访问的管理接口改用一次性登录换会话 token，避免每次请求带明文 token
-- [ ] 401/403 时只惩罚对应 key，不连带惩罚整个模型
-- [ ] `Channel.weight` 字段落地（加权分配）或从模板移除
 - [ ] 配置一键导出/导入（目前只能改 `config.json` 或走界面保存）
-- [ ] 设置页增加 `admin_token` 输入框（当前只能手改 `config.json`）
-- [ ] 为 v1.1 预留的探针开关默认值（目前默认开启、界面不显示结果）
 
 已完成的改动按版本记录在 [CHANGELOG.md](CHANGELOG.md)。
-

@@ -37,6 +37,10 @@ copy /y "README.md" "%TMP%\README.md" >nul
 copy /y "README.en.md" "%TMP%\README.en.md" >nul
 copy /y "CHANGELOG.md" "%TMP%\CHANGELOG.md" >nul
 copy /y "LICENSE" "%TMP%\LICENSE" >nul
+mkdir "%TMP%\docs"
+copy /y "docs\CONFIG.md" "%TMP%\docs\CONFIG.md" >nul
+copy /y "docs\OPERATIONS.md" "%TMP%\docs\OPERATIONS.md" >nul
+copy /y "docs\BUILD.md" "%TMP%\docs\BUILD.md" >nul
 
 echo Copying clean config template ...
 copy /y "config.json" "%TMP%\config.json" >nul

@@ -12,7 +12,7 @@ import (
 )
 
 // 冒烟测试：用本地 mock 上游把顺序路由、故障转移与流式转发端到端跑一遍。
-// 与 tools/smoke.py 等价，但不依赖本机 Python，`go test -run TestSmoke -v` 即可。
+// 纯 Go 实现，不依赖本机 Python，`go test -run TestSmoke -v` 即可。
 
 const (
 	smokeSimplePrompt  = "帮我翻译一下这句话"
