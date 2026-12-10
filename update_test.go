@@ -404,3 +404,81 @@ func TestRollbackUpdate(t *testing.T) {
 		t.Fatal(".old 不存在时应报错")
 	}
 }
+
+// defer 标记：写一次读回来；没标记、坏 JSON 都当没有。
+func TestUpdateDeferMarker(t *testing.T) {
+	dir := t.TempDir()
+	old := updateDeferPath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	t.Cleanup(func() { updateDeferPath = old })
+
+	if deferredUpdateTag() != "" {
+		t.Fatal("没有标记时不该有待更新版本")
+	}
+	writeDeferUpdate("v1.2.1")
+	if got := deferredUpdateTag(); got != "v1.2.1" {
+		t.Fatalf("deferredUpdateTag = %q，want v1.2.1", got)
+	}
+	// 标记损坏时当没有，不能让坏文件把启动流程卡住
+	if err := os.WriteFile(updateDeferPath, []byte("{oops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if deferredUpdateTag() != "" {
+		t.Fatal("坏 JSON 应当没有 defer 标记")
+	}
+}
+
+// FTR_UPDATE_NO_DIALOG=1（联调/e2e）跳过确认框直接放行。
+func TestConfirmUpdateRestartNoDialog(t *testing.T) {
+	t.Setenv("FTR_UPDATE_NO_DIALOG", "1")
+	if !confirmUpdateRestart("v1.2.1") {
+		t.Fatal("FTR_UPDATE_NO_DIALOG=1 应直接放行")
+	}
+}
+
+// autoUpdateStep：点取消 → 写 defer、不记录 attempt；defer 在位 → 直接自动更新并记录 attempt。
+func TestAutoUpdateStepCancelAndDefer(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldMarker := updateDeferPath, updateMarkerPath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updateMarkerPath = filepath.Join(dir, "update-attempt.json")
+	t.Cleanup(func() { updateDeferPath, updateMarkerPath = oldDefer, oldMarker })
+
+	oldConfirm := confirmUpdateRestartFn
+	confirmUpdateRestartFn = func(string) bool { return false } // 模拟用户点取消
+	t.Cleanup(func() { confirmUpdateRestartFn = oldConfirm })
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(ghRelease{
+			TagName: "v9.9.9",
+			Assets:  []ghAsset{{Name: "FreeTokenRouter-v9.9.9.zip", URL: srvURL + "/dl.zip", Size: 20}},
+		})
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+	t.Setenv("FTR_UPDATE_API", srv.URL)
+
+	u := &Updater{}
+	if err := u.Check(context.Background()); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+
+	// 第一次启动：弹窗被取消 → 写 defer，不记录 attempt
+	u.autoUpdateStep()
+	if recentUpdateAttempt("v9.9.9") {
+		t.Fatal("取消时不应记录 attempt")
+	}
+	if got := deferredUpdateTag(); got != "v9.9.9" {
+		t.Fatalf("取消后应写下 defer 标记，得到 %q", got)
+	}
+
+	// 第二次启动：defer 在位 → 直接自动更新（记录 attempt、清 defer，不再弹窗）
+	u.autoUpdateStep()
+	if !recentUpdateAttempt("v9.9.9") {
+		t.Fatal("defer 分支应记录 attempt")
+	}
+	if deferredUpdateTag() != "" {
+		t.Fatal("defer 处理完应清掉标记")
+	}
+}

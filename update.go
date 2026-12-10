@@ -23,11 +23,12 @@ import (
 // 更新源：GitHub 公开仓库的 latest release。只替换 exe，config.json / stats.json
 // 原地不动，所以升级不需要重新配置。
 const (
-	updateRepo    = "aichuangyi/Freetoken-Router"
-	updateMarker  = "update-attempt.json"
-	maxUpdateZip  = 64 << 20 // 更新包上限，防止被指向一个巨大的文件
-	maxUpdateExe  = 48 << 20
-	minUpdateSize = 1 << 20 // 小于这个尺寸的上传包一定不对（正常 exe 约 7MB）
+	updateRepo        = "aichuangyi/Freetoken-Router"
+	updateMarker      = "update-attempt.json"
+	updateDeferMarker = "update-defer.json" // 用户取消自动更新后，下次启动直接应用的标记
+	maxUpdateZip      = 64 << 20            // 更新包上限，防止被指向一个巨大的文件
+	maxUpdateExe      = 48 << 20
+	minUpdateSize     = 1 << 20 // 小于这个尺寸的上传包一定不对（正常 exe 约 7MB）
 )
 
 // updateOKMarker 新进程起来后写、旧进程等到的就绪标记（main.go 写、update.go 等）
@@ -277,6 +278,19 @@ func (u *Updater) ApplyAsync() error {
 	return nil
 }
 
+// confirmUpdateRestart 自动更新前问用户一句：确定才下载应用并重启，取消就等下次启动。
+// FTR_UPDATE_NO_DIALOG=1（联调/e2e）跳过弹窗直接放行。
+func confirmUpdateRestart(tag string) bool {
+	if v := strings.TrimSpace(os.Getenv("FTR_UPDATE_NO_DIALOG")); v != "" {
+		return true
+	}
+	return showUpdateConfirm("发现新版本", fmt.Sprintf(
+		"已发现新版本 %s。\n\n点「确定」：立即更新并重启，使用最新版。\n点「取消」：本次不更新，下次启动软件时自动更新。", tag))
+}
+
+// confirmUpdateRestartFn 弹窗确认（测试里替换掉，免得真的弹框阻塞测试）
+var confirmUpdateRestartFn = confirmUpdateRestart
+
 // AutoOnStart 启动时自动检查并更新。同一个版本 24 小时内只自动尝试一次：
 // 替换失败也能继续用旧版，不至于每次启动都卡在同一个错误上。
 func (u *Updater) AutoOnStart(delay time.Duration, autoEnabled func() bool) {
@@ -290,6 +304,12 @@ func (u *Updater) AutoOnStart(delay time.Duration, autoEnabled func() bool) {
 		log.Printf("[update] 自动检查失败：%v", err)
 		return
 	}
+	u.autoUpdateStep()
+}
+
+// autoUpdateStep 检查到新版本后的落地动作：先弹框问用户，确认才下载应用；
+// 用户取消就写 defer 标记，下次启动直接自动更新、不再打扰。
+func (u *Updater) autoUpdateStep() {
 	st := u.State()
 	if !st.HasUpdate {
 		return
@@ -298,7 +318,22 @@ func (u *Updater) AutoOnStart(delay time.Duration, autoEnabled func() bool) {
 		log.Printf("[update] %s 已经自动尝试过，跳过（可在设置页手动更新）", st.Latest)
 		return
 	}
-	log.Printf("[update] 发现新版本 %s，开始自动更新", st.Latest)
+	// 用户上次取消过：本次启动直接自动更新，不再弹窗
+	if tag := deferredUpdateTag(); tag != "" && strings.EqualFold(tag, st.Latest) {
+		log.Printf("[update] 用户上次取消过 %s，本次启动直接自动更新", st.Latest)
+		recordUpdateAttempt(st.Latest)
+		_ = os.Remove(updateDeferPath) // 本次已按用户意愿处理完，清掉标记
+		if err := u.ApplyAsync(); err != nil {
+			log.Printf("[update] 自动更新未开始：%v", err)
+		}
+		return
+	}
+	if !confirmUpdateRestartFn(st.Latest) {
+		writeDeferUpdate(st.Latest)
+		log.Printf("[update] 用户取消 %s 的更新，下次启动时自动更新", st.Latest)
+		return
+	}
+	log.Printf("[update] 用户确认，开始自动更新 %s", st.Latest)
 	recordUpdateAttempt(st.Latest)
 	if err := u.ApplyAsync(); err != nil {
 		log.Printf("[update] 自动更新未开始：%v", err)
@@ -617,4 +652,31 @@ func recentUpdateAttempt(tag string) bool {
 func recordUpdateAttempt(tag string) {
 	data, _ := json.Marshal(updateAttempt{Tag: tag, At: time.Now().Unix()})
 	_ = os.WriteFile(updateMarkerPath, data, 0644)
+}
+
+// ---------- 自动更新的 defer 标记（用户取消后下次启动直接应用） ----------
+// updateDeferPath defer 标记路径（测试里改到临时目录）
+var updateDeferPath = updateDeferMarker
+
+type deferRecord struct {
+	Tag string `json:"tag"`
+	At  int64  `json:"at"`
+}
+
+// deferredUpdateTag 用户上次取消的待更新版本；没有标记或标记损坏时返回空
+func deferredUpdateTag() string {
+	data, err := os.ReadFile(updateDeferPath)
+	if err != nil {
+		return ""
+	}
+	var d deferRecord
+	if err := json.Unmarshal(data, &d); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(d.Tag)
+}
+
+func writeDeferUpdate(tag string) {
+	data, _ := json.Marshal(deferRecord{Tag: tag, At: time.Now().Unix()})
+	_ = os.WriteFile(updateDeferPath, data, 0644)
 }

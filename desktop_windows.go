@@ -78,3 +78,15 @@ func showFatal(title, msg string) {
 	const mbIconError = 0x00000010
 	_, _, _ = procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), mbIconError)
 }
+
+// showUpdateConfirm 自动更新前的确认框：确定=立即更新并重启，取消=下次启动再更新。
+// 返回 true 表示用户点了确定。MB_OKCANCEL + 问号图标，文案由调用方给。
+func showUpdateConfirm(title, msg string) bool {
+	t, _ := windows.UTF16PtrFromString(title)
+	m, _ := windows.UTF16PtrFromString(msg)
+	const mbOKCancel = 0x00000001
+	const mbIconQuestion = 0x00000020
+	const idOK = 1
+	ret, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), mbOKCancel|mbIconQuestion)
+	return ret == idOK
+}
