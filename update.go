@@ -260,6 +260,9 @@ func (u *Updater) ApplyAsync() error {
 		if u.beforeRestart != nil {
 			u.beforeRestart()
 		}
+		// 陈旧就绪标记必须先清：上一次更新若中途失败、旧进程没机会消费，标记会留在目录里；
+		// 不清的话这一轮第一轮轮询就「命中」→ 旧进程提前退出而新版本可能根本没起来。
+		_ = os.Remove(markerPath(updateOKMarkerPath))
 		// 先起新进程再退出旧进程：新进程带 FTR_RESTARTED=1，会等旧进程释放端口。
 		// 起不来就不退出——旧进程还能用，别把程序直接弄没了。
 		if exe, err := selfExePath(); err != nil {
@@ -280,6 +283,28 @@ func (u *Updater) ApplyAsync() error {
 		}
 	}()
 	return nil
+}
+
+// readDeferRecord 读预下载标记（路径统一落 exe 旁，见 markerPath）。
+func readDeferRecord() (deferRecord, error) {
+	var rec deferRecord
+	b, err := os.ReadFile(markerPath(updateDeferPath))
+	if err != nil {
+		return rec, err
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return rec, err
+	}
+	return rec, nil
+}
+
+// deferExpired 预下载的 defer 标记超过 7 天就作废（用户一直没启动到换文件那步）。
+func deferExpired() bool {
+	rec, err := readDeferRecord()
+	if err != nil || rec.At <= 0 {
+		return false
+	}
+	return time.Since(time.Unix(rec.At, 0)) > 7*24*time.Hour
 }
 
 // confirmUpdateRestart 自动更新前问用户一句：确定才下载应用并重启，取消就等下次启动。
@@ -432,6 +457,22 @@ func updateZipPath(exe string) string {
 	return filepath.Join(filepath.Dir(exe), updateZipName)
 }
 
+// markerPath 把标记文件路径落到 exe 旁边：测试传绝对路径直接用；
+// 生产传的是相对名，必须跟 exe 同目录。写标记（main.go）与读标记（waitForNewVersion）
+// 各自按 CWD 解析的话，只要 CWD 不是 exe 目录（快捷方式设了起始位置、从 bat 启动、
+// 在仓库根目录执行 dist\FreeTokenRouter.exe），标记就永远对不上——
+// 旧进程等满 15s 回滚，每次更新都失败。
+func markerPath(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	exe, err := selfExePath()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(filepath.Dir(exe), p)
+}
+
 func applyUpdate(assetURL string, wantSize int64, wantDigest string) error {
 	exe, err := selfExePath()
 	if err != nil {
@@ -479,6 +520,14 @@ func applyPendingUpdate() bool {
 		_ = os.Remove(pending)
 		return false
 	}
+	// 待更新标记过期（7 天没启用更新）或指向比当前还旧的版本：整套装废掉，
+	// 免得拿旧包多换一次重启。
+	if deferExpired() || !versionNewer(tag, Version) {
+		log.Printf("[update] 待更新标记已过期或版本过旧（%s），清掉待应用包与标记", tag)
+		_ = os.Remove(pending)
+		_ = os.Remove(markerPath(updateDeferPath))
+		return false
+	}
 	if !validExeFile(pending) {
 		log.Printf("[update] 待应用包损坏，清掉后按普通流程走：%s", pending)
 		_ = os.Remove(pending)
@@ -491,8 +540,7 @@ func applyPendingUpdate() bool {
 	}
 	_ = os.Remove(pending)
 	recordUpdateAttempt(tag)
-	_ = os.Remove(updateDeferPath) // 本次已按用户意愿处理完，清掉标记
-	log.Printf("[update] 待应用的 %s 已换上，启动新版本", tag)
+	_ = os.Remove(markerPath(updateDeferPath)) // 本次已按用户意愿处理完，清掉标记
 
 	if err := restartSelfFn(exe); err != nil {
 		log.Printf("[update] 启动新进程失败：%v（回滚旧版本继续运行）", err)
@@ -740,8 +788,8 @@ var updateOKMarkerPath = updateOKMarker
 func waitForNewVersion(exe string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(updateOKMarkerPath); err == nil {
-			_ = os.Remove(updateOKMarkerPath)
+		if _, err := os.Stat(markerPath(updateOKMarkerPath)); err == nil {
+			_ = os.Remove(markerPath(updateOKMarkerPath))
 			return true
 		}
 		time.Sleep(200 * time.Millisecond)

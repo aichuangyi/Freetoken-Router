@@ -645,3 +645,138 @@ func TestApplyPendingCorrupt(t *testing.T) {
 		t.Fatal("defer 标记应保留（等下次正常流程）")
 	}
 }
+
+// 洞 1：自更新重启的新进程不能清 .old（新版本还没证明健康，.old 是唯一退路）。
+func TestCleanupOldBackupSkipsOnRestart(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skip("取不到测试二进制路径")
+	}
+	old := exe + ".old"
+	if err := os.WriteFile(old, []byte("backup"), 0o644); err != nil {
+		t.Skipf("无法在测试二进制旁写 .old：%v", err)
+	}
+
+	t.Setenv("FTR_RESTARTED", "1")
+	cleanupOldBackup()
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("重启进程不该清 .old：%v", err)
+	}
+
+	t.Setenv("FTR_RESTARTED", "")
+	cleanupOldBackup()
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("正常启动应清掉 .old")
+	}
+}
+
+// 洞 2：写标记（main.go）与读标记（waitForNewVersion）必须落在同一个 exe 旁边——
+// CWD 不是 exe 目录时（快捷方式设了起始位置、从 bat 启动）也要对得上。
+func TestWaitForNewVersionMarkerNextToExe(t *testing.T) {
+	dir := t.TempDir()
+	other := t.TempDir()
+
+	oldOK, oldSelf := updateOKMarkerPath, selfExePath
+	updateOKMarkerPath = "update-ok" // 生产形态：相对名，按 exe 解析
+	selfExePath = func() (string, error) { return filepath.Join(dir, "FreeTokenRouter.exe"), nil }
+	t.Cleanup(func() { updateOKMarkerPath, selfExePath = oldOK, oldSelf })
+
+	// 模拟 CWD 与 exe 目录不同：标记写在 exe 旁边
+	if err := os.WriteFile(filepath.Join(dir, "update-ok"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟 CWD 与 exe 目录不同：把 CWD 挪到另一个目录
+	oldWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(other); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWd) })
+
+	if !waitForNewVersion(filepath.Join(dir, "exe"), 2*time.Second) {
+		t.Fatal("CWD 与 exe 目录不同时，标记仍应被发现")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "update-ok")); !os.IsNotExist(err) {
+		t.Fatal("找到标记后应删除它")
+	}
+}
+
+// P2-4：回滚时把 .failed 中间文件清掉，免得残留一个假的可执行文件。
+func TestRollbackUpdateClearsFailedMarker(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	if err := os.WriteFile(exe+".old", []byte("old-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("new-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe+".failed", []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rollbackUpdate(exe); err != nil {
+		t.Fatalf("rollbackUpdate: %v", err)
+	}
+	if _, err := os.Stat(exe + ".failed"); !os.IsNotExist(err) {
+		t.Fatal("回滚后 .failed 应被清掉")
+	}
+}
+
+// P2-7：defer 记录的 tag 比当前版本旧（跨两个版本点了取消）→ 整套作废，不应用。
+func TestApplyPendingUpdateRejectsOldTag(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldPending, oldSelf := updateDeferPath, updatePendingPath, selfExePath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updatePendingPath = filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	selfExePath = func() (string, error) { return filepath.Join(dir, "FreeTokenRouter.exe"), nil }
+	t.Cleanup(func() { updateDeferPath, updatePendingPath, selfExePath = oldDefer, oldPending, oldSelf })
+
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	_ = os.WriteFile(exe, []byte("old-binary"), 0o644)
+	pending := filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	_ = os.WriteFile(pending, fakeExe(minUpdateSize+16), 0o644)
+	writeDeferUpdate("1.2.2") // 比当前版本旧
+
+	if applyPendingUpdate() {
+		t.Fatal("旧 tag 的待应用包不应被应用")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("旧 tag 的待应用包应被清掉")
+	}
+	if deferredUpdateTag() != "" {
+		t.Fatal("旧 tag 时 defer 标记应一并作废")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old-binary" {
+		t.Fatal("exe 不应被动")
+	}
+}
+
+// P2-7：defer 记录超过 7 天没被应用 → 作废，不拿旧下载糊弄人。
+func TestApplyPendingUpdateExpiredDefer(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldPending, oldSelf := updateDeferPath, updatePendingPath, selfExePath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updatePendingPath = filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	selfExePath = func() (string, error) { return filepath.Join(dir, "FreeTokenRouter.exe"), nil }
+	t.Cleanup(func() { updateDeferPath, updatePendingPath, selfExePath = oldDefer, oldPending, oldSelf })
+
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	_ = os.WriteFile(exe, []byte("old-binary"), 0o644)
+	pending := filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	_ = os.WriteFile(pending, fakeExe(minUpdateSize+16), 0o644)
+	// 8 天前写的 defer 记录
+	rec := deferRecord{Tag: "v9.9.9", At: time.Now().Add(-8 * 24 * time.Hour).Unix()}
+	b, _ := json.Marshal(rec)
+	_ = os.WriteFile(updateDeferPath, b, 0o644)
+
+	if applyPendingUpdate() {
+		t.Fatal("过期的 defer 记录不应触发应用旧包")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("过期 defer 对应的待应用包应被清掉")
+	}
+}

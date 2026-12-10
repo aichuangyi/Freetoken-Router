@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 echo ========================================
-echo   FreeToken Router v1.2.3 clean packaging
+echo   FreeToken Router - clean packaging
 echo ========================================
 
 where go >nul 2>&1
@@ -11,7 +11,13 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set "TMP=%TEMP%\ftr-v1.2.3"
+rem 版本号单一来源：version.go 的 const Version（避免打包脚本与程序版本脱节）
+set "VER="
+for /f "usebackq tokens=4 delims= " %%v in (`findstr /c:"const Version" version.go`) do set "VER=%%v"
+if not defined VER set "VER=0.0.0"
+set "VER=%VER:"=%"
+
+set "TMP=%TEMP%\ftr-%VER%"
 if exist "%TMP%" rmdir /s /q "%TMP%"
 mkdir "%TMP%"
 
@@ -35,8 +41,8 @@ copy /y "LICENSE" "%TMP%\LICENSE" >nul
 echo Copying clean config template ...
 copy /y "config.json" "%TMP%\config.json" >nul
 
-echo Creating FreeTokenRouter-v1.2.3.zip ...
-powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-v1.2.3.zip' -Force"
+echo Creating FreeTokenRouter-%VER%.zip ...
+powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-%VER%.zip' -Force"
 if errorlevel 1 (
     echo [ERROR] zip failed
     pause
@@ -46,6 +52,6 @@ if errorlevel 1 (
 rmdir /s /q "%TMP%"
 
 echo.
-echo [OK] FreeTokenRouter-v1.2.3.zip
+echo [OK] FreeTokenRouter-%VER%.zip
 echo.
 pause

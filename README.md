@@ -9,13 +9,13 @@
 | 路径 | 用途 |
 |---|---|
 | `dist/` | **你的工作目录**：含真实 key、stats、日志；不要外发 |
-| 发布包 | `FreeTokenRouter-v1.1.1.zip`：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
+| 发布包 | `FreeTokenRouter-v<版本>.zip`（版本号与程序一致，由 `pack.bat` 从 `version.go` 生成）：exe + README + README.en + CHANGELOG + LICENSE + 空模板 config，拷走即用 |
 | `README.en.md` | 英文说明（English README） |
 | `CHANGELOG.md` | 完整版本历史 |
 | `*.go` / `go.mod` | 源码（Go 1.23；桌面窗口用纯 Go 的 WebView2 绑定，无 CGO） |
 | `config.json` | 配置模板（占位 key），编译时复制到 `dist/` |
 | `build.bat` | 编译脚本，输出到 `dist/FreeTokenRouter.exe` |
-| `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v1.1.1.zip`（干净发布包） |
+| `pack.bat` | 打包脚本，输出 `FreeTokenRouter-v<版本>.zip`（干净发布包，版本号自动取自 version.go） |
 | `*_test.go` | 单元测试与集成测试 |
 
 ## 快速开始
@@ -50,7 +50,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 服务商顺序在「模型」页用每行右侧的 ▲▼ 调整，保存后即时生效。
 
-同一家服务商内部仍按负载摊平、实测延迟与错误率挑模型（这些都是实测数据，不需要手填）。
+同一家服务商内部按实测数据挑模型：请求样本攒够门槛的先参与排序，之后**错误率优先于速度与负载**（又稳又慢的不该被快但常坏的压过去），错误率同档再按负载摊平，最后才看首 token；样本不够的模型保持配置顺序垫后（冷启动）。这些都是实测数据，不需要手填。
 
 ## 上下文窗口与最大输出
 
@@ -160,7 +160,7 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 - **自动检查节流**：`auto_update` 默认开启（`config.json` 根对象可关）；同一版本 24 小时内只自动尝试一次，失败不会每次启动都重来
 - **取消即预下载**：点「取消」后台静默把更新包下载到 exe 旁的 `FreeTokenRouter.exe.pending`（失败不打扰，下次启动重试）；下次启动在开界面前校验通过即替换并重启，打开即是最新版；包损坏或没有待更新标记则清掉按普通流程走
 - **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；GitHub 还报 SHA256 digest，有则逐字节比对（防同长度替换）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份
-- **重启**：新进程配置加载通过即写就绪标记，旧进程看到标记立刻退出让出端口，新进程 bind 成功后清理 `.old`；bind 失败则新进程自己回滚 `.old` 后安静退出
+- **重启**：新进程配置加载通过即写就绪标记，旧进程看到标记立刻退出让出端口；正常启动（非重启）bind 成功后清理 `.old`，重启进程保留 `.old` 到下次正常启动——新版本还没证明健康，先删了再失败就只剩重新下载一条路；bind 失败则新进程自己回滚 `.old` 后安静退出
 - **回退**：更新后如果新版本有问题，把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 即可恢复旧版（旧进程已退出，需手动重启）
 - **杀软误报**：自替换 exe 在部分杀软上可能触发误报，添加信任即可；程序本身不含任何恶意代码
 - **API**：`GET /api/update`（本机免口令，1 分钟内复用结果）、`POST /api/update`（需管理员口令）

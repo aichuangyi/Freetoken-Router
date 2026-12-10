@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -18,14 +17,25 @@ import (
 
 const logFileName = "freetoken-router.log"
 
-func main() {
-	_ = initLogFile()
-
-	// 上次更新留下的 .old 备份：旧进程确认新版本健康后会删；正常启动也顺手清一次，
-	// 免得备份常年占着 7MB（.old 不可用时 rename 会失败，忽略即可）。
+// cleanupOldBackup 清掉上次更新留下的 .old 备份（正常启动顺手清，免得常年占 7MB）。
+// 自更新重启的新进程绝不能清：新版本还没证明自己健康（配置校验、listen 都没过），
+// .old 是唯一退路——先删了再失败，用户就只剩「重新下载」一条路。
+func cleanupOldBackup() {
+	if os.Getenv("FTR_RESTARTED") == "1" {
+		return
+	}
 	if exe, err := os.Executable(); err == nil {
 		_ = os.Remove(exe + ".old")
 	}
+}
+func main() {
+	_ = initLogFile()
+
+	// 上次更新留下的 .old 备份：正常启动顺手清一次，免得备份常年占着 7MB
+	//（.old 不可用时 rename 会失败，忽略即可）。自更新重启的新进程不清——
+	// 新版本还没证明自己健康（配置校验、listen 都没过），.old 是唯一退路，
+	// 先删了再失败，用户就只剩「重新下载」一条路。
+	cleanupOldBackup()
 
 	cfg, err := loadConfigFile(configPath())
 	if err != nil {
@@ -45,9 +55,11 @@ func main() {
 	// 标记写在 listen 之前——旧进程持端口直到看到标记才退出，新进程必须等旧进程让出端口才能 bind；
 	// 如果标记写在 listen 之后，两者互相等待 15s 后新进程 bind 失败、旧进程回滚，每次更新必失败。
 	if os.Getenv("FTR_RESTARTED") == "1" {
-		if exe, err := os.Executable(); err == nil {
-			_ = os.WriteFile(filepath.Join(filepath.Dir(exe), updateOKMarkerPath), nil, 0644)
-		}
+		// 配置加载通过即写就绪标记（路径由 update.go 的 markerPath 解析到 exe 旁），
+		// 让旧进程放心退出、让出端口。标记必须写在 listen 之前——旧进程持端口直到
+		// 看到标记才退出，新进程必须等旧进程让出端口才能 bind；写在 listen 之后会
+		// 互相等待 15s 后新进程 bind 失败、旧进程回滚，每次更新必失败。
+		_ = os.WriteFile(markerPath(updateOKMarkerPath), nil, 0644)
 	}
 
 	stats := loadStats()
