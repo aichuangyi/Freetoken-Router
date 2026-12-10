@@ -1002,12 +1002,12 @@ function toggleLogsAuto() {
 // 客户端只认一个模型名，实际走哪个上游由网关按服务商顺序选择（对应 Go 侧 GatewayModelID）
 const GATEWAY_MODEL = 'freetoken-auto';
 
-// 服务商名称 → 官网首页地址（点击「注册获取」按钮时跳转）
+// 服务商名称 → 注册入口地址（点击「注册获取」按钮时跳转）
 const PROVIDER_SITES = {
   'tokenrouter': 'https://tokenrouter.com',
   '天翼AI': 'https://www.teleai.com.cn',
   'sensenova': 'https://www.sensetime.com',
-  'qiniu': 'https://www.qiniu.com',
+  'qiniu': 'https://s.qiniu.com/NveiEv',
   'agnes': 'https://www.agnes-ai.cn',
   'openrouter': 'https://openrouter.ai',
 };
