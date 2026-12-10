@@ -293,6 +293,8 @@ textarea { resize: vertical; min-height: 110px; }
 .pv-models-row { margin: 10px 0; gap: 8px; }
 .pv-models-label { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .pv-models-row input { flex: 1 1 120px; min-width: 0; }
+ /* 无模型时点「启用」：模型区红框提示（不弹窗） */
+.pv-models-row.pv-models-warn { border: 1px solid var(--red); border-radius: 8px; padding: 8px 10px; }
 
 label { display: block; font-size: 11.5px; color: var(--muted); }
 [hidden] { display: none !important; }
@@ -456,7 +458,7 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 .detail-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .detail-head h3 { margin: 0 0 4px; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-.pv-foot { margin-top: 18px; align-items: center; }
+.pv-foot { margin-top: 18px; align-items: center; justify-content: center; }
 
 /* ---- 弹窗（添加自定义服务商） ---- */
 .modal {
@@ -541,10 +543,10 @@ button:disabled:hover { border-color: var(--line); color: var(--text); }
 .pv-fetch { margin-left: 8px; }
 /* 标题行只放「名称 + 徽标」，右侧启用开关与删除：同一行垂直居中，开关不会再掉到两行之间 */
 .pv-head-actions { margin: 0 0 0 auto; }
-.pv-name-in { width: 150px; font-size: 14px; font-weight: 600; color: var(--title); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
-.pv-name-in:hover, .pv-name-in:focus { border-color: var(--line); background: var(--input); }
-.pv-url-in { flex: 1 1 200px; min-width: 0; width: auto; font-size: 11.5px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
-.pv-url-in:hover, .pv-url-in:focus { border-color: var(--line); color: var(--text); background: var(--input); }
+.pv-name-in { width: 150px; font-size: 14px; font-weight: 600; color: var(--title); background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.pv-name-in:focus { border-color: var(--accent); }
+.pv-url-in { flex: 1 1 200px; min-width: 0; width: auto; font-size: 11.5px; color: var(--muted); background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.pv-url-in:focus { border-color: var(--accent); }
 /* 启用开关做成按钮：已启用是绿边，未启用是灰字 */
 .pv-en-tog.on { border-color: var(--green); color: var(--green); }
 .pv-en-tog.off { color: var(--muted); }

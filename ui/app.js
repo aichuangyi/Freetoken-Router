@@ -108,6 +108,7 @@ const I18N = {
   'providers.moveDown': '下移',
   'providers.realReq': '实际请求：',
   'providers.noModels': '未配置模型，先在上面添加',
+  'providers.enableNoModels': '还没有模型：请先在上方添加或拉取模型',
   'providers.empty': '还没有服务商，点左侧列表下方的「添加自定义服务商」开始。',
   'providers.formName': '名称',
   'providers.formUrl': 'Base URL',
@@ -115,6 +116,7 @@ const I18N = {
   'providers.required': '名称和 Base URL 必填',
   'providers.dup': '名称已存在，换一个',
   'providers.saved': '已保存并热重载',
+  'providers.unsavedLeave': '当前服务商有未保存的修改。确定＝保存并离开，取消＝不保存直接离开',
   'providers.confirmDelete': '确定删除服务商「{name}」？其下的模型与 Key 会一起移除。',
   'discover.fetch': '拉取模型清单', 'discover.fetching': '正在向上游拉取…',
   'discover.title': '选择要启用的模型',
@@ -217,6 +219,7 @@ const I18N = {
   'providers.moveDown': 'Move down',
   'providers.realReq': 'Actual request:',
   'providers.noModels': 'No models yet — add one above',
+  'providers.enableNoModels': 'No models yet — add or fetch models above',
   'providers.empty': 'No providers yet. Use “Add custom provider” under the list on the left.',
   'providers.formName': 'Name',
   'providers.formUrl': 'Base URL',
@@ -225,6 +228,7 @@ const I18N = {
   'providers.dup': 'That name already exists',
   'providers.saved': 'Saved and hot-reloaded',
   'providers.confirmDelete': 'Delete provider “{name}”? Its models and keys will be removed too.',
+  'providers.unsavedLeave': 'Unsaved changes on this provider. OK = save and leave, Cancel = leave without saving',
   'discover.fetch': 'Fetch models', 'discover.fetching': 'Fetching from upstream…',
   'discover.title': 'Pick models to enable',
   'discover.hint': '{n} models returned. Models already configured but missing upstream are kept.',
@@ -562,11 +566,20 @@ function renderProviders(channels) {
     ? channels.map((c) => providerRow(c, c.name === state.selected)).join('')
     : `<div class="channel">${t('providers.empty')}</div>`;
   list.querySelectorAll('.pv-row').forEach((el) => {
-    el.addEventListener('click', () => {
-      if (state.selected === el.dataset.name) return;
-      state.selected = el.dataset.name;
-      renderProviders(state.channels);
-    });
+     el.addEventListener('click', async () => {
+       if (state.selected === el.dataset.name) return;
+       if (pvDirty) {
+         if (window.confirm(t('providers.unsavedLeave'))) {
+           pvDirty = false;
+           await persistProviders(null); // 确定＝保存并离开
+         } else {
+           state.channels = JSON.parse(JSON.stringify(lastSavedChannels || state.channels));
+           pvDirty = false;             // 取消＝不保存直接离开（回滚内存）
+         }
+       }
+       state.selected = el.dataset.name;
+       renderProviders(state.channels);
+     });
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -603,6 +616,10 @@ function upstreamReqUrl(base) {
   return b ? b + '/chat/completions' : '';
 }
 
+ // 服务商详情页的「未保存」跟踪：input[data-k] 的修改只写内存，persistProviders 成功后清脏；
+ // lastSavedChannels 是最近一次落盘的快照，「不保存离开」时用它回滚内存，避免静默丢修改。
+let pvDirty = false;
+let lastSavedChannels = null;
 // 右栏：可向下滚动的基础配置 + 模型增删 + key 池
 function renderProviderDetail() {
   const box = $('providerDetail');
@@ -669,23 +686,32 @@ function renderProviderDetail() {
 
   // 基础配置就地写回 state，保存时统一 POST
   box.querySelectorAll('input[data-k]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const k = inp.dataset.k;
-      if (k === 'base_url') {
-        const el = document.getElementById('pvRealReq');
-        const u = upstreamReqUrl(inp.value.trim());
-        if (el) el.textContent = u ? `${t('providers.realReq')} ${u}` : '';
-      }
-      if (k === 'api_key') ch.apiKey = (splitList(inp.value)[0] || '');
-      else if (['rpm', 'rpd', 'tpm', 'tpd'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
-      else ch[k] = inp.value.trim();
-    });
-  });
-  box.querySelector('.pv-en-tog').addEventListener('click', async () => {
-    ch.enabled = !ch.enabled;
-    await persistProviders(box.querySelector('.pv-msg'));
-    renderProviders(state.channels);
-  });
+     inp.addEventListener('input', () => {
+       pvDirty = true; // 名称/地址/Key 等只写内存，未点「保存」前都算未落盘
+       const k = inp.dataset.k;
+       if (k === 'base_url') {
+         const el = document.getElementById('pvRealReq');
+         const u = upstreamReqUrl(inp.value.trim());
+         if (el) el.textContent = u ? `${t('providers.realReq')} ${u}` : '';
+       }
+       if (k === 'api_key') ch.apiKey = (splitList(inp.value)[0] || '');
+       else if (['rpm', 'rpd', 'tpm', 'tpd'].includes(k)) ch[k] = Math.max(0, parseInt(inp.value, 10) || 0);
+       else ch[k] = inp.value.trim();
+     });
+   });
+   box.querySelector('.pv-en-tog').addEventListener('click', async () => {
+     if (!(ch.models || []).length) {
+       // 没拉取/添加模型就点「启用」：模型区红框提示，不弹窗、不改状态
+       const row = box.querySelector('.pv-models-row');
+       if (row) row.classList.add('pv-models-warn');
+       const msg = box.querySelector('.pv-msg');
+       if (msg) msg.innerHTML = `<span class="badge err">${esc(t('providers.enableNoModels'))}</span>`;
+       return;
+     }
+     ch.enabled = !ch.enabled;
+     await persistProviders(box.querySelector('.pv-msg'));
+     renderProviders(state.channels);
+   });
   const delBtn = box.querySelector('.pv-del');
   if (delBtn && !delBtn.disabled) delBtn.addEventListener('click', () => deleteProvider(ch.name));
   const regBtn = box.querySelector('.pv-register');
@@ -732,8 +758,8 @@ function removeModelFromProvider(ch, model) {
 async function persistProviders(msgEl) {
   try {
     await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
-    await loadConfig();
-    await loadStatus();
+     await loadConfig(); // loadConfig 内部会清 pvDirty 并刷新 lastSavedChannels 快照
+     await loadStatus();
     if (msgEl) msgEl.innerHTML = `<span class="badge on">${t('providers.saved')}</span>`;
     return true;
   } catch (e) {
@@ -1104,6 +1130,9 @@ async function loadConfig() {
     rpm: c.rpm || 0, rpd: c.rpd || 0, tpm: c.tpm || 0, tpd: c.tpd || 0,
     model_quotas: Object.assign({}, c.model_quotas || {}),
   }));
+  // 这份配置就是「最近一次落盘」的快照：未保存离开时用它回滚；初始加载也视为已保存
+   lastSavedChannels = JSON.parse(JSON.stringify(state.channels));
+   pvDirty = false;
   if (cfg.language) applyLanguage(cfg.language);
   if (cfg.theme) applyTheme(cfg.theme);
 }
@@ -1168,9 +1197,20 @@ async function saveConfig() {
 
 /* ---------------- 初始化 ---------------- */
 
-document.querySelectorAll('.nav').forEach((btn) => {
-  btn.addEventListener('click', () => showPage(btn.dataset.page));
-});
+ document.querySelectorAll('.nav').forEach((btn) => {
+   btn.addEventListener('click', async () => {
+     if (pvDirty) {
+       if (window.confirm(t('providers.unsavedLeave'))) {
+         pvDirty = false;
+         await persistProviders(null); // 确定＝保存并离开
+       } else {
+         state.channels = JSON.parse(JSON.stringify(lastSavedChannels || state.channels));
+         pvDirty = false;             // 取消＝不保存直接离开（回滚内存）
+       }
+     }
+     showPage(btn.dataset.page);
+   });
+ });
 
 
 $('testSend').addEventListener('click', sendTest);
