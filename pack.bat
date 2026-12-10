@@ -41,8 +41,8 @@ copy /y "LICENSE" "%TMP%\LICENSE" >nul
 echo Copying clean config template ...
 copy /y "config.json" "%TMP%\config.json" >nul
 
-echo Creating FreeTokenRouter-%VER%.zip ...
-powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-%VER%.zip' -Force"
+echo Creating FreeTokenRouter-v%VER%.zip ...
+powershell -Command "Compress-Archive -Path '%TMP%\*' -DestinationPath 'FreeTokenRouter-v%VER%.zip' -Force"
 if errorlevel 1 (
     echo [ERROR] zip failed
     pause
@@ -52,6 +52,6 @@ if errorlevel 1 (
 rmdir /s /q "%TMP%"
 
 echo.
-echo [OK] FreeTokenRouter-%VER%.zip
+echo [OK] FreeTokenRouter-v%VER%.zip
 echo.
 pause
