@@ -482,3 +482,166 @@ func TestAutoUpdateStepCancelAndDefer(t *testing.T) {
 		t.Fatal("defer 处理完应清掉标记")
 	}
 }
+
+// 取消后后台下载的待应用包：下次启动直接换上（exe 替换、标记清理、记录 attempt、旧进程退出）。
+func TestStageAndApplyPendingUpdate(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldMarker, oldOK, oldZip, oldPending := updateDeferPath, updateMarkerPath, updateOKMarkerPath, updateZipName, updatePendingPath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updateMarkerPath = filepath.Join(dir, "update-attempt.json")
+	updateOKMarkerPath = filepath.Join(dir, "update-ok")
+	updateZipName = filepath.Join(dir, "pkg.zip")
+	updatePendingPath = filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	t.Cleanup(func() {
+		updateDeferPath, updateMarkerPath, updateOKMarkerPath, updateZipName, updatePendingPath = oldDefer, oldMarker, oldOK, oldZip, oldPending
+	})
+
+	// applyPendingUpdate 操作的是 selfExePath()：测试里指向临时目录的假 exe，
+	// 避免动到真实测试二进制（Windows 上运行中的 exe 无法写入）。
+	selfExePath = func() (string, error) { return filepath.Join(dir, "FreeTokenRouter.exe"), nil }
+	t.Cleanup(func() { selfExePath = func() (string, error) { return os.Executable() } })
+
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	if err := os.WriteFile(exe, []byte("old-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	want := fakeExe(minUpdateSize + 4096)
+	// 用 Store（不压缩）：deflate 会把 0x41 填充压到 1KB 以下，wire 尺寸校验会拒
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	fw, err := zw.CreateHeader(&zip.FileHeader{Name: "FreeTokenRouter.exe", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipBytes := zbuf.Bytes()
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/" + updateRepo + "/releases/latest":
+			_ = json.NewEncoder(w).Encode(ghRelease{
+				TagName: "v9.9.9",
+				Assets:  []ghAsset{{Name: "FreeTokenRouter-v9.9.9.zip", URL: srvURL + "/dl.zip", Size: int64(len(zipBytes))}},
+			})
+		case "/dl.zip":
+			_, _ = w.Write(zipBytes)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+	t.Setenv("FTR_UPDATE_API", srv.URL)
+
+	u := &Updater{}
+	if err := u.Check(context.Background()); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if err := u.stagePendingUpdate(); err != nil {
+		t.Fatalf("stagePendingUpdate: %v", err)
+	}
+	pending := filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	if !validExeFile(pending) {
+		t.Fatal("待应用包应通过 PE 校验")
+	}
+
+	// 模拟新进程就绪：预置标记，waitForNewVersion 立刻命中
+	if err := os.WriteFile(updateOKMarkerPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exitCalled := false
+	exitProcess = func(int) { exitCalled = true }
+	t.Cleanup(func() { exitProcess = os.Exit })
+	restartSelfFn = func(string) error { return nil }
+	t.Cleanup(func() { restartSelfFn = restartSelf })
+	writeDeferUpdate("v9.9.9")
+
+	if !applyPendingUpdate() {
+		t.Fatal("有待应用包时应替换并重启")
+	}
+	if !exitCalled {
+		t.Fatal("新进程就绪后旧进程应退出")
+	}
+	got, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("替换后 exe 内容应与更新包一致")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("应用后待应用包应被清掉")
+	}
+	if deferredUpdateTag() != "" {
+		t.Fatal("defer 标记应被清掉")
+	}
+	if !recentUpdateAttempt("v9.9.9") {
+		t.Fatal("应记录 attempt")
+	}
+}
+
+// 没有 defer 标记的待应用包是陈旧的：不应用、直接清掉。
+func TestApplyPendingStale(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldPending := updateDeferPath, updatePendingPath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updatePendingPath = filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	t.Cleanup(func() { updateDeferPath, updatePendingPath = oldDefer, oldPending })
+
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	if err := os.WriteFile(exe, []byte("old-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	if err := os.WriteFile(pending, fakeExe(minUpdateSize+16), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if applyPendingUpdate() {
+		t.Fatal("没有 defer 标记时不应应用陈旧包")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("陈旧待应用包应被清掉")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old-binary" {
+		t.Fatal("exe 不应被动")
+	}
+}
+
+// 待应用包损坏（小文件/非 PE）：不应用、清掉、按旧版继续启动。
+func TestApplyPendingCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	oldDefer, oldPending := updateDeferPath, updatePendingPath
+	updateDeferPath = filepath.Join(dir, "update-defer.json")
+	updatePendingPath = filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	t.Cleanup(func() { updateDeferPath, updatePendingPath = oldDefer, oldPending })
+
+	exe := filepath.Join(dir, "FreeTokenRouter.exe")
+	if err := os.WriteFile(exe, []byte("old-binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(dir, "FreeTokenRouter.exe.pending")
+	if err := os.WriteFile(pending, bytes.Repeat([]byte("<html>"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeDeferUpdate("v9.9.9")
+
+	if applyPendingUpdate() {
+		t.Fatal("损坏的待应用包不应被应用")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("损坏的待应用包应被清掉")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old-binary" {
+		t.Fatal("exe 不应被动")
+	}
+	if deferredUpdateTag() != "v9.9.9" {
+		t.Fatal("defer 标记应保留（等下次正常流程）")
+	}
+}

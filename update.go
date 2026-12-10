@@ -25,8 +25,9 @@ import (
 const (
 	updateRepo        = "aichuangyi/Freetoken-Router"
 	updateMarker      = "update-attempt.json"
-	updateDeferMarker = "update-defer.json" // 用户取消自动更新后，下次启动直接应用的标记
-	maxUpdateZip      = 64 << 20            // 更新包上限，防止被指向一个巨大的文件
+	updateDeferMarker = "update-defer.json"           // 用户取消自动更新后，下次启动直接应用的标记
+	updatePendingExe  = "FreeTokenRouter.exe.pending" // 取消后预先下载好，下次启动开界面之前换上
+	maxUpdateZip      = 64 << 20                      // 更新包上限，防止被指向一个巨大的文件
 	maxUpdateExe      = 48 << 20
 	minUpdateSize     = 1 << 20 // 小于这个尺寸的上传包一定不对（正常 exe 约 7MB）
 )
@@ -52,6 +53,9 @@ var updateHTTP = &http.Client{Timeout: 60 * time.Second}
 
 // exitProcess 在替换成功后退出旧进程（测试里替换掉，避免把测试跑成自杀）
 var exitProcess = os.Exit
+
+// restartSelfFn 启动新进程（测试里替换掉，避免真把测试 exe 拉起来）
+var restartSelfFn = restartSelf
 
 // ---------- GitHub release 结构（只取用得到的字段） ----------
 
@@ -258,7 +262,7 @@ func (u *Updater) ApplyAsync() error {
 		}
 		// 先起新进程再退出旧进程：新进程带 FTR_RESTARTED=1，会等旧进程释放端口。
 		// 起不来就不退出——旧进程还能用，别把程序直接弄没了。
-		if exe, err := os.Executable(); err != nil {
+		if exe, err := selfExePath(); err != nil {
 			log.Printf("[update] 取 exe 路径失败：%v（保留当前进程，请手动打开新版本）", err)
 		} else if err := restartSelf(exe); err != nil {
 			log.Printf("[update] 启动新进程失败：%v（保留当前进程，请手动打开新版本）", err)
@@ -285,7 +289,7 @@ func confirmUpdateRestart(tag string) bool {
 		return true
 	}
 	return showUpdateConfirm("发现新版本", fmt.Sprintf(
-		"已发现新版本 %s。\n\n点「确定」：立即更新并重启，使用最新版。\n点「取消」：本次不更新，下次启动软件时自动更新。", tag))
+		"已发现新版本 %s。\n\n点「确定」：立即更新并重启，使用最新版。\n点「取消」：本次不更新，会先在后台下载更新包，下次启动打开即是最新版。", tag))
 }
 
 // confirmUpdateRestartFn 弹窗确认（测试里替换掉，免得真的弹框阻塞测试）
@@ -318,9 +322,15 @@ func (u *Updater) autoUpdateStep() {
 		log.Printf("[update] %s 已经自动尝试过，跳过（可在设置页手动更新）", st.Latest)
 		return
 	}
-	// 用户上次取消过：本次启动直接自动更新，不再弹窗
+	// 用户上次取消过：本次启动直接自动更新，不再弹窗。
+	// 取消时更新包已在后台下载好：启动早期（开界面之前）就换上并重启，
+	// 用户打开软件直接就是最新版，不用再经历「先跑旧版、过一会又重启」。
 	if tag := deferredUpdateTag(); tag != "" && strings.EqualFold(tag, st.Latest) {
 		log.Printf("[update] 用户上次取消过 %s，本次启动直接自动更新", st.Latest)
+		if applyPendingUpdate() {
+			return // 已替换文件并发起重启，本进程随后退出
+		}
+		// 待应用包不在（上次后台下载失败）：现场下载并更新
 		recordUpdateAttempt(st.Latest)
 		_ = os.Remove(updateDeferPath) // 本次已按用户意愿处理完，清掉标记
 		if err := u.ApplyAsync(); err != nil {
@@ -330,7 +340,13 @@ func (u *Updater) autoUpdateStep() {
 	}
 	if !confirmUpdateRestartFn(st.Latest) {
 		writeDeferUpdate(st.Latest)
-		log.Printf("[update] 用户取消 %s 的更新，下次启动时自动更新", st.Latest)
+		log.Printf("[update] 用户取消 %s 的更新，已在后台下载更新包，下次启动直接换上", st.Latest)
+		// 后台把包下好：下次启动开界面之前就完成替换，用户打开即是最新版
+		go func() {
+			if err := u.stagePendingUpdate(); err != nil {
+				log.Printf("[update] 后台下载更新包失败（%v），下次启动时自动重试", err)
+			}
+		}()
 		return
 	}
 	log.Printf("[update] 用户确认，开始自动更新 %s", st.Latest)
@@ -338,6 +354,164 @@ func (u *Updater) autoUpdateStep() {
 	if err := u.ApplyAsync(); err != nil {
 		log.Printf("[update] 自动更新未开始：%v", err)
 	}
+}
+
+// ---------- 待应用的更新包（取消后先下好，下次启动直接换） ----------
+
+// updatePendingPath 待应用 exe 的文件名（测试里可改到临时目录）
+var updatePendingPath = updatePendingExe
+
+// pendingPath 把（可能是相对的）待应用路径落到 exe 旁边
+func pendingPath(exe string) string {
+	if filepath.IsAbs(updatePendingPath) {
+		return updatePendingPath
+	}
+	return filepath.Join(filepath.Dir(exe), updatePendingPath)
+}
+
+// validExeFile 粗验一个文件是不是 Windows exe（尺寸 + MZ 头）
+func validExeFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() < minUpdateSize {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [2]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return false
+	}
+	return hdr[0] == 'M' && hdr[1] == 'Z'
+}
+
+// stagePendingUpdate 把最新 release 的包下载并解出 exe，放到待应用位置。
+// 失败就清掉半成品，下次启动再试。
+func (u *Updater) stagePendingUpdate() error {
+	u.mu.Lock()
+	assetURL, size, digest := u.assetURL, u.assetSz, u.assetDigest
+	u.mu.Unlock()
+	if assetURL == "" {
+		return errors.New("当前没有可用的新版本")
+	}
+	exe, err := selfExePath()
+	if err != nil {
+		return fmt.Errorf("取不到当前 exe 路径：%w", err)
+	}
+	if exe, err = filepath.Abs(exe); err != nil {
+		return err
+	}
+	zipPath := updateZipPath(exe)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if err := downloadFile(ctx, assetURL, zipPath, size, digest); err != nil {
+		_ = os.Remove(zipPath)
+		return err
+	}
+	if err := stageExeFromZip(zipPath, pendingPath(exe)); err != nil {
+		_ = os.Remove(pendingPath(exe))
+		return err
+	}
+	log.Printf("[update] 更新包已下载到待应用位置，下次启动直接换上")
+	return nil
+}
+
+// selfExePath 当前可执行文件路径（测试里可替换，避免操作真实测试二进制——Windows 上运行中的 exe 无法写入）
+var selfExePath = func() (string, error) { return os.Executable() }
+
+// updateZipName 下载用的 zip 文件名（测试里改到临时目录，避免多个测试共用 exe 旁同名文件）
+var updateZipName = "FreeTokenRouter.update.zip"
+
+// updateZipPath 把（可能是绝对的）zip 路径落到 exe 旁边
+func updateZipPath(exe string) string {
+	if filepath.IsAbs(updateZipName) {
+		return updateZipName
+	}
+	return filepath.Join(filepath.Dir(exe), updateZipName)
+}
+
+func applyUpdate(assetURL string, wantSize int64, wantDigest string) error {
+	exe, err := selfExePath()
+	if err != nil {
+		return fmt.Errorf("取不到当前 exe 路径：%w", err)
+	}
+	if exe, err = filepath.Abs(exe); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	zipPath := updateZipPath(exe)
+	log.Printf("[update] 下载更新包 %s", assetURL)
+	if err := downloadFile(ctx, assetURL, zipPath, wantSize, wantDigest); err != nil {
+		_ = os.Remove(zipPath)
+		return err
+	}
+	defer func() { _ = os.Remove(zipPath) }()
+
+	if err := stageExeFromZip(zipPath, exe+".new"); err != nil {
+		_ = os.Remove(exe + ".new")
+		return err
+	}
+	return applyStaged(exe+".new", exe)
+}
+
+// applyPendingUpdate 启动早期（开界面之前）调用：有待应用的包就换文件并重启，
+// 让「下次打开软件」直接就是最新版，而不是先跑一遍旧版再重启。
+// 返回 true 表示已替换并发起重启（本进程随后退出）；false 表示没动，继续旧版启动。
+func applyPendingUpdate() bool {
+	exe, err := selfExePath()
+	if err != nil {
+		log.Printf("[update] 取 exe 路径失败，跳过待应用更新：%v", err)
+		return false
+	}
+	if exe, err = filepath.Abs(exe); err != nil {
+		return false
+	}
+	pending := pendingPath(exe)
+
+	tag := deferredUpdateTag()
+	if tag == "" {
+		// 没有待更新标记：这份待应用包是陈旧的，直接清掉
+		_ = os.Remove(pending)
+		return false
+	}
+	if !validExeFile(pending) {
+		log.Printf("[update] 待应用包损坏，清掉后按普通流程走：%s", pending)
+		_ = os.Remove(pending)
+		return false
+	}
+	if err := applyStaged(pending, exe); err != nil {
+		log.Printf("[update] 待应用更新替换失败：%v（保留旧版本）", err)
+		_ = os.Remove(pending)
+		return false
+	}
+	_ = os.Remove(pending)
+	recordUpdateAttempt(tag)
+	_ = os.Remove(updateDeferPath) // 本次已按用户意愿处理完，清掉标记
+	log.Printf("[update] 待应用的 %s 已换上，启动新版本", tag)
+
+	if err := restartSelfFn(exe); err != nil {
+		log.Printf("[update] 启动新进程失败：%v（回滚旧版本继续运行）", err)
+		if err := rollbackUpdate(exe); err != nil {
+			log.Printf("[update] 回滚失败：%v，请手动把 %s.old 改回 %s", err, exe, exe)
+		}
+		return false
+	}
+	if waitForNewVersion(exe, 15*time.Second) {
+		exitProcess(0) // 新版本确认就绪，退出让出端口
+		return true
+	}
+	// 15 秒还没就绪：回滚到旧版本继续跑，绝不把用户留在「更新完程序没了」的状态
+	if err := rollbackUpdate(exe); err != nil {
+		log.Printf("[update] 新版本 %s 未就绪且回滚失败：%v。请手动把 %s.old 改回 %s", tag, err, exe, exe)
+	} else {
+		log.Printf("[update] 新版本 %s 15 秒内未就绪，已回滚到旧版本，继续运行", tag)
+	}
+	return false
 }
 
 // ---------- 版本比较 ----------
@@ -410,35 +584,6 @@ func pickUpdateAsset(assets []ghAsset, tag string) (ghAsset, bool) {
 }
 
 // ---------- 下载 / 解包 / 替换 ----------
-
-func applyUpdate(assetURL string, wantSize int64, wantDigest string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("取不到当前 exe 路径：%w", err)
-	}
-	if exe, err = filepath.Abs(exe); err != nil {
-		return err
-	}
-	dir := filepath.Dir(exe)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-
-	zipPath := filepath.Join(dir, "FreeTokenRouter.update.zip")
-	staged := exe + ".new"
-	log.Printf("[update] 下载更新包 %s", assetURL)
-	if err := downloadFile(ctx, assetURL, zipPath, wantSize, wantDigest); err != nil {
-		_ = os.Remove(zipPath)
-		return err
-	}
-	defer func() { _ = os.Remove(zipPath) }()
-
-	if err := stageExeFromZip(zipPath, staged); err != nil {
-		_ = os.Remove(staged)
-		return err
-	}
-	return applyStaged(staged, exe)
-}
 
 func downloadFile(ctx context.Context, url, dest string, wantSize int64, wantDigest string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

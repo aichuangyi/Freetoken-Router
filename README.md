@@ -155,9 +155,10 @@ exe 以 Windows GUI 子系统编译，双击不会弹控制台；运行日志写
 
 ## 自动更新
 
-程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本（`FTR_UPDATE_API` 可把查询地址指到别处，仅用于联调）。自动更新前会先弹提示框告知新版本：点「确定」立即更新并重启使用最新版，点「取消」本次不更新、下次启动软件时自动更新（不再弹窗）；手动「立即更新」不弹窗。发现新版即下载发布包、取 `FreeTokenRouter.exe` 自替换并重启：`config.json` 与统计原地不动，升级不用重新配置。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
+程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本（`FTR_UPDATE_API` 可把查询地址指到别处，仅用于联调）。自动更新前会先弹提示框告知新版本：点「确定」立即更新并重启使用最新版；点「取消」本次不更新，同时后台先把更新包下载好，下次启动软件时在开界面前直接换上最新版——打开即是新版，不再「先跑一遍旧版、过一会又重启」（不再弹窗）；手动「立即更新」不弹窗。发现新版即下载发布包、取 `FreeTokenRouter.exe` 自替换并重启：`config.json` 与统计原地不动，升级不用重新配置。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
 
 - **自动检查节流**：`auto_update` 默认开启（`config.json` 根对象可关）；同一版本 24 小时内只自动尝试一次，失败不会每次启动都重来
+- **取消即预下载**：点「取消」后台静默把更新包下载到 exe 旁的 `FreeTokenRouter.exe.pending`（失败不打扰，下次启动重试）；下次启动在开界面前校验通过即替换并重启，打开即是最新版；包损坏或没有待更新标记则清掉按普通流程走
 - **包校验**：下载字节数必须与 GitHub 报告一致（防代理插页）；GitHub 还报 SHA256 digest，有则逐字节比对（防同长度替换）；zip 内必须真有 `FreeTokenRouter.exe` 的 PE 内容；替换前旧文件留 `.old` 备份
 - **重启**：新进程配置加载通过即写就绪标记，旧进程看到标记立刻退出让出端口，新进程 bind 成功后清理 `.old`；bind 失败则新进程自己回滚 `.old` 后安静退出
 - **回退**：更新后如果新版本有问题，把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 即可恢复旧版（旧进程已退出，需手动重启）
