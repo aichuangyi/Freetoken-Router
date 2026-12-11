@@ -9,11 +9,22 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+)
+
+const (
+	maxBackoffTries       = 2                // 429 原地退避重试次数（独立预算，不挤占候选切换）
+	retryAfterBackoffMax  = 3                // Retry-After ≤ 3s 才值得原地等；更久就切走
+	keyCoolBase           = 30 * time.Second // 429 key 冷却基准，对齐免费层分钟窗口
+	keyCoolMax            = 60 * time.Second // 有 Retry-After 时冷却取 min(RetryAfter, 60s)
+	maxCallsPerCandidate  = 5                // 单候选上游调用硬上限（退避 2 + 5xx 重试 1 + 余量）
+	modelNotFoundCooldown = 10 * time.Minute // 404：channel:model 拉黑时长（渠道没这个模型，不是模型坏了）
 )
 
 const maxBodyBytes = 32 << 20
@@ -79,9 +90,24 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	chatReq.Model = strings.TrimSpace(chatReq.Model)
 	// freetoken-auto / 空模型名 / auto 都走顺序路由：网关按服务商顺序选实际上游
 	isAlias := chatReq.Model == "" || chatReq.Model == "auto" || chatReq.Model == "default" || chatReq.Model == GatewayModelID
+	// 会话粘性只对 freetoken-auto（顺序路由）生效：显式模型名是客户端自己的选择，不覆盖
+	var sessKey string
+	if isAlias {
+		lan := ""
+		if cfg := s.router.Config(); cfg != nil {
+			lan = lanSessionPrefix(cfg.Listen, r.RemoteAddr)
+		}
+		sessKey = sessionKey(&chatReq, lan)
+	}
+	// 请求特征分级（v1.3 P2）：tools/functions/json_schema → 强连贯（粘性 30min、
+	// 429 原地退避）；纯文本 → 弱连贯（粘性 5min、429 立即换候选）。只有顺序路由才分级。
+	strong := false
+	if isAlias {
+		strong = requestNeedsTools(body)
+	}
 	var cands []Candidate
 	if isAlias {
-		cands = s.router.selectModel(&chatReq)
+		cands = s.router.selectModel(&chatReq, sessKey, strong)
 	} else {
 		cands = s.router.directCandidates(chatReq.Model, &chatReq)
 	}
@@ -124,17 +150,21 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.serveWithFailover(w, r, body, &chatReq, cands)
+	s.serveWithFailover(w, r, body, &chatReq, cands, sessKey, strong)
 }
 
 // serveWithFailover 依次尝试候选；只有在上游响应未提交给客户端时才允许换下一个
-func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, cands []Candidate) {
-	attempts := 0
+func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, cands []Candidate, sessKey string, strong bool) {
 	lastErr := ""
 
 	for _, cand := range cands {
 		// 每个服务商只有一把 key：这层循环只为处理 ${ENV} 占位符没配好的情况（视为失效后自然退出）
-		for attempts < maxAttempts {
+		// 429 退避与 5xx 重试各自独立计数，不与候选切换共用预算：否则退避会把切换机会挤掉。
+		backoffTries := 0
+		retried5xx := false
+		calls := 0
+		for calls < maxCallsPerCandidate {
+			calls++
 			now := time.Now().UnixMilli()
 			key, keyID, ok := s.router.pickKey(cand.Channel, cand.Model, now)
 			if !ok {
@@ -146,7 +176,6 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				s.router.quota.DisableKey(keyID)
 				continue
 			}
-			attempts++
 			cand.KeyID = keyID
 
 			payload := shapePayload(body, cand)
@@ -175,6 +204,8 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				cancel()
 				s.router.quota.DisableKey(cand.KeyID)
 				s.router.reportFailure(cand.Key)
+				// key 失效：该渠道的这个模型不能再承接本会话，释放粘性
+				s.router.sticky.Forget(sessKey)
 				lastErr = fmt.Sprintf("upstream %d: %s", status, snippet)
 				log.Printf("[route] %s 返回 %d，禁用该 key", cand.Key, status)
 				if s.router.anyKeyAvailable(cand.Channel, cand.Model, time.Now().UnixMilli()) {
@@ -182,26 +213,60 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				}
 				break
 			}
+			if status == http.StatusTooManyRequests {
+				// 429 是暂时性限流（key 级），不是模型坏了：不记模型失败，
+				// 否则一次 429 就把模型打进 30s+ 冷却，「切走反而更糟」。
+				ra := retryAfterSeconds(resp)
+				snippet := drainClose(resp.Body)
+				cancel()
+				if strong && (ra == 0 || ra <= retryAfterBackoffMax) && backoffTries < maxBackoffTries {
+					// 强连贯：Retry-After 缺失或很短时原地短退避重试，覆盖 sensenova 这类
+					// 「调几次后窗口重置」的场景；总等待 ≤ 6s，交互式可接受。
+					// 注意不能在这里 CoolKey：冷却中的 key 会被 pickKey 跳过，
+					// 单 key 渠道的「原地重试」会退化成换候选；退避睡眠本身就是限速。
+					backoffTries++
+					sleepBackoff(backoffTries)
+					log.Printf("[route] %s 返回 429，%s 后原地重试（第 %d/%d 次）", cand.Key, backoffLabel(backoffTries), backoffTries, maxBackoffTries)
+					continue
+				}
+				// 换候选：弱连贯（纯文本）没有风格/工具连贯性要保，直接走这里；
+				// 强连贯则是退避用尽或上游明说等不起（Retry-After > 3s）。
+				// key 按 Retry-After 冷却（缺失按基准 30s，封顶 60s）。
+				s.router.quota.CoolKey(cand.KeyID, coolForRetryAfter(ra))
+				lastErr = fmt.Sprintf("upstream %d: %s", status, snippet)
+				log.Printf("[route] %s 返回 429（Retry-After=%ds），key 冷却 %s 后换候选", cand.Key, ra, coolForRetryAfter(ra))
+				break
+			}
 			if retryableStatus(status) {
 				snippet := drainClose(resp.Body)
 				cancel()
-				if status == http.StatusTooManyRequests {
-					s.router.quota.CoolKey(cand.KeyID, 20*time.Second)
-				}
 				s.router.reportFailure(cand.Key)
 				lastErr = fmt.Sprintf("upstream %d: %s", status, snippet)
-				// 429 是 key 级限流：同渠道还有其它 key 就先换 key，用尽才换候选
-				if status == http.StatusTooManyRequests && attempts < maxAttempts &&
-					s.router.anyKeyAvailable(cand.Channel, cand.Model, time.Now().UnixMilli()) {
-					log.Printf("[route] %s 返回 %d，同渠道换 key 重试", cand.Key, status)
+				if !retried5xx {
+					// 模糊错误（5xx/超时/网络）：同候选先重试一次再切
+					retried5xx = true
+					time.Sleep(1 * time.Second)
+					log.Printf("[route] %s 返回 %d，1s 后同候选重试", cand.Key, status)
 					continue
 				}
 				log.Printf("[route] %s 返回 %d，尝试下一个候选", cand.Key, status)
-				break // 5xx 视为渠道/模型故障，换候选；key 级问题已在上面的分支处理
+				// 连续两次 5xx：该模型不稳定，释放粘性让下次重新选
+				s.router.sticky.Forget(sessKey)
+				break
 			}
 			if status != http.StatusOK {
 				body := drainClose(resp.Body)
 				cancel()
+				// 404：渠道没有这个模型（配置错误 / 渠道下架）——确定性错误。
+				// 拉黑 channel:model 10 分钟，不记模型失败（模型本身没坏，是渠道没这个货），
+				// 立即换候选；粘性也释放：这条链路确认不可用。
+				if status == http.StatusNotFound {
+					s.router.BlacklistModel(cand.Key, modelNotFoundCooldown)
+					s.router.sticky.Forget(sessKey)
+					lastErr = fmt.Sprintf("upstream %d: %s", status, body)
+					log.Printf("[route] %s 返回 404，拉黑该模型 %s 后换候选: %s", cand.Key, modelNotFoundCooldown, body)
+					break
+				}
 				// 「太长装不下」不是模型故障：不记失败（否则健康模型会被打进冷却），
 				// 只把这次请求的大小记成该模型的窗口上限 —— 下次同类请求在路由阶段就被过滤掉。
 				if isContextOverflow(status, body) {
@@ -214,6 +279,10 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				// 参数不兼容型 4xx（unsupported parameter / extra fields / tools 不支持…）
 				// 多半是选错了渠道：换下一个候选往往就能成功；纯请求非法才原样回传
 				if isParamMismatch(status, body) {
+					// 上游明确说不支持 tools：标记渠道级 no_tools，强连贯请求不再选中它
+					if status == http.StatusBadRequest && strings.Contains(strings.ToLower(body), "tool") {
+						s.router.LearnNoTools(cand.Channel.Name)
+					}
 					lastErr = fmt.Sprintf("upstream %d: %s", status, body)
 					log.Printf("[route] %s 返回 %d 且疑似参数不兼容，换下一个候选: %s", cand.Key, status, body)
 					break
@@ -246,6 +315,14 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			}
 
 			cancel()
+			if rr.brokeStream {
+				// 流已提交后中断（错误帧或上游断开）：无法换渠道，记失败不记成功
+				s.router.reportFailure(cand.Key)
+				// 流已中断：模型这条链路不可靠，释放粘性
+				s.router.sticky.Forget(sessKey)
+				s.router.countClient(false)
+				return
+			}
 			if !rr.committed {
 				s.router.countClient(false)
 				writeErrJSON(w, http.StatusBadGateway, "empty upstream response")
@@ -256,6 +333,19 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				s.router.quota.AddTokens(cand.Channel, cand.Model, cand.KeyID, rr.tokens)
 			}
 			s.router.countClient(true)
+			// 会话粘性：成功且该 key 额度还剩 ≥20% 才记住这条链路；
+			// 快用完的 key 不值得钉住会话（否则会话后半段全撞 429）。
+			if sessKey != "" {
+				if s.router.dayQuotaRemaining(cand.Channel, cand.KeyID, time.Now().UnixMilli()) >= 0.2 {
+					ttl := stickyWeakTTL
+					if strong {
+						ttl = stickyTTL
+					}
+					s.router.sticky.RememberWithTTL(sessKey, cand.Key, time.Now().UnixMilli(), ttl)
+				} else {
+					s.router.sticky.Forget(sessKey)
+				}
+			}
 			return
 		}
 	}
@@ -301,12 +391,13 @@ func withModel(body []byte, model string) []byte {
 }
 
 type relayResult struct {
-	ttftMs    float64
-	ttfbMs    float64
-	tps       float64
-	tokens    int
-	errMsg    string // 响应体里的上游错误
-	committed bool   // 是否已向客户端写过 header
+	ttftMs      float64
+	ttfbMs      float64
+	tps         float64
+	tokens      int
+	errMsg      string // 响应体里的上游错误
+	committed   bool   // 是否已向客户端写过 header
+	brokeStream bool   // 流已提交后中断（错误帧或上游断开）：无法换渠道，记失败
 }
 
 type sseChunk struct {
@@ -424,7 +515,13 @@ func relayStream(w http.ResponseWriter, resp *http.Response, started time.Time) 
 				}
 			} else {
 				if isData && !isDone {
-					_ = inspect(data)
+					// 已提交后遇到错误帧：无法换渠道，发错误帧中断并记失败
+					if msg := inspect(data); msg != "" {
+						writeSSEError(w, msg)
+						res.errMsg = msg
+						res.brokeStream = true
+						return res
+					}
 				}
 				_, _ = w.Write(line)
 				if f, ok := w.(http.Flusher); ok {
@@ -433,6 +530,14 @@ func relayStream(w http.ResponseWriter, resp *http.Response, started time.Time) 
 			}
 		}
 		if err != nil {
+			if res.committed && err != io.EOF {
+				// 上游中途断开（非干净 EOF）：客户端已收到半截内容，
+				// 发错误帧后中断并记失败，不能当成功记
+				msg := "upstream stream ended unexpectedly"
+				writeSSEError(w, msg)
+				res.errMsg = msg
+				res.brokeStream = true
+			}
 			break
 		}
 	}
@@ -508,6 +613,70 @@ func retryableStatus(code int) bool {
 		return true
 	}
 	return false
+}
+
+// retryAfterSeconds 解析 Retry-After（delta-seconds 或 HTTP-date）；缺失/非法返回 0。
+// 上游不说就按「很短」处理走退避重试；异常值不猜。
+func retryAfterSeconds(resp *http.Response) int {
+	v := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		if n < 0 {
+			return 0
+		}
+		return n
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		d := time.Until(t)
+		if d < 0 || d > 24*time.Hour {
+			return 0
+		}
+		return int(d.Seconds())
+	}
+	return 0
+}
+
+// coolForRetryAfter 429 换候选时的 key 冷却：min(RetryAfter, 60s)，缺失按基准 30s
+func coolForRetryAfter(ra int) time.Duration {
+	if ra <= 0 {
+		return keyCoolBase
+	}
+	d := time.Duration(ra) * time.Second
+	if d < keyCoolBase {
+		return keyCoolBase
+	}
+	if d > keyCoolMax {
+		return keyCoolMax
+	}
+	return d
+}
+
+// sleepBackoff 429 原地退避：1s、3s，各加 0~500ms 抖动
+func sleepBackoff(n int) {
+	base := 3 * time.Second
+	if n < 2 {
+		base = 1 * time.Second
+	}
+	time.Sleep(base + time.Duration(rand.Intn(500))*time.Millisecond)
+}
+
+func backoffLabel(n int) string {
+	if n < 2 {
+		return "约 1s"
+	}
+	return "约 3s"
+}
+
+// writeSSEError 向已提交的 SSE 流写一帧错误后中断：换不了渠道，至少让客户端
+// 拿到明确错误而不是半截内容静默结束。
+func writeSSEError(w http.ResponseWriter, msg string) {
+	payload, _ := json.Marshal(map[string]any{"error": map[string]any{"message": msg}})
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func drainClose(body io.ReadCloser) string {
@@ -642,6 +811,33 @@ func jsonErrorMsg(body []byte) string {
 		return e.Error.Message
 	}
 	return ""
+}
+
+// requestNeedsTools 判断请求是否需要工具连贯性（tools/functions 非空，或
+// response_format 指定 json_schema）：轻量 map 解析，不改 ChatRequest 结构——
+// ChatRequest 只关心路由必需字段，tools 的内容不参与路由决策。
+func requestNeedsTools(body []byte) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		return false
+	}
+	for _, k := range []string{"tools", "functions"} {
+		if raw, ok := fields[k]; ok {
+			t := bytes.TrimSpace(raw)
+			if len(t) > 0 && string(t) != "null" && string(t) != "[]" {
+				return true
+			}
+		}
+	}
+	if raw, ok := fields["response_format"]; ok {
+		var rf struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &rf) == nil && rf.Type == "json_schema" {
+			return true
+		}
+	}
+	return false
 }
 
 // isParamMismatch 判断 4xx 是不是"这个渠道不支持该参数"（换渠道可能成功），而不是请求本身非法

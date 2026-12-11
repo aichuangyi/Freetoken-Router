@@ -16,7 +16,7 @@ func TestSelectModelProviderOrderBeatsCapability(t *testing.T) {
 	r := NewRouter(cfg, stats, "")
 	t.Cleanup(r.Close)
 
-	cands := r.selectModel(&ChatRequest{})
+	cands := r.selectModel(&ChatRequest{}, "", false)
 	if len(cands) != 2 || cands[0].Key != "first:m1" {
 		t.Fatalf("candidates = %+v, want first:m1 first", cands)
 	}
@@ -31,7 +31,7 @@ func TestSelectModelProviderOrderBeatsCapability(t *testing.T) {
 	r2 := NewRouter(cfg, stats, "")
 	t.Cleanup(r2.Close)
 
-	cands = r2.selectModel(&ChatRequest{})
+	cands = r2.selectModel(&ChatRequest{}, "", false)
 	if len(cands) != 1 || cands[0].Key != "second:m2" {
 		t.Fatalf("candidates = %+v, want only second:m2 after cooldown", cands)
 	}
@@ -65,7 +65,7 @@ func TestSelectModelColdStartAndErrRateFirst(t *testing.T) {
 	r := NewRouter(cfg, stats, "")
 	t.Cleanup(r.Close)
 
-	cands := r.selectModel(&ChatRequest{})
+	cands := r.selectModel(&ChatRequest{}, "", false)
 	want := []string{"a:a1", "a:a2", "b:b2", "b:b1", "c:c2", "c:c1"}
 	if len(cands) != len(want) {
 		t.Fatalf("candidates = %d, want %d: %+v", len(cands), len(want), cands)

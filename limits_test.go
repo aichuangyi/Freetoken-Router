@@ -122,13 +122,13 @@ func TestSelectModelSkipsTooSmallCandidate(t *testing.T) {
 	if req.NeedTokens() <= 8000 {
 		t.Fatalf("测试数据太小：need=%d", req.NeedTokens())
 	}
-	cands := router.selectModel(&req)
+	cands := router.selectModel(&req, "", false)
 	if len(cands) != 1 || cands[0].Model != "m2" {
 		t.Fatalf("应只剩 m2，实际 %d 个: %+v", len(cands), cands)
 	}
 	// 小请求两个候选都该在
 	small := chatFromJSON(t, `{"messages":[{"role":"user","content":"hi"}]}`)
-	if got := len(router.selectModel(&small)); got != 2 {
+	if got := len(router.selectModel(&small, "", false)); got != 2 {
 		t.Fatalf("小请求应有两个候选，实际 %d", got)
 	}
 }

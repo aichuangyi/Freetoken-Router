@@ -34,7 +34,7 @@ func TestSelectModelSkipsCooldown(t *testing.T) {
 	r := NewRouter(cfg, stats, "")
 	t.Cleanup(r.Close)
 
-	cands := r.selectModel(&ChatRequest{})
+	cands := r.selectModel(&ChatRequest{}, "", false)
 	if len(cands) != 1 || cands[0].Key != "b:m2" {
 		t.Fatalf("candidates = %+v, want only b:m2", cands)
 	}

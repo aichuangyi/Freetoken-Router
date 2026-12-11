@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-const maxAttempts = 3
-
 // modelScoreMinSamples 冷启动门槛：某模型累计请求数不到这个数，其实测数据不参与排序——
 // 3 次请求挂 1 次就是 33% 错误率，拿这种噪声当决策依据只会把模型冤枉死。
 // 样本攒够之前，模型保持配置顺序，靠已测模型的冷却/额度用尽自然轮到它。
@@ -39,6 +37,8 @@ type Router struct {
 	cfg       *Config
 	stats     *StatsFile
 	quota     *Quota
+	sticky    *StickyStore    // 会话粘性（v1.3）：同会话窗口内固定模型
+	noTools   map[string]bool // 渠道名 → 不支持 tools（v1.3 P2 运行时学习，不落盘）
 	cfgPath   string
 	cfgMtime  time.Time
 	lastChk   int64 // atomic，热重载检查节流
@@ -54,6 +54,8 @@ func NewRouter(cfg *Config, stats *StatsFile, cfgPath string) *Router {
 		cfg:     cfg,
 		stats:   stats,
 		quota:   newQuota(stats.Keys),
+		sticky:  newStickyStore(),
+		noTools: make(map[string]bool),
 		cfgPath: cfgPath,
 		stop:    make(chan struct{}),
 	}
@@ -142,8 +144,11 @@ func (r *Router) ReloadNow() error {
 	return nil
 }
 
-// selectModel 按服务商顺序返回排好序的候选列表（列表顺序即调用顺序）
-func (r *Router) selectModel(req *ChatRequest) []Candidate {
+// selectModel 按服务商顺序返回排好序的候选列表（列表顺序即调用顺序）。
+// sessKey 非空时（freetoken-auto + 粘性开启）把粘性模型提到最前：冷却过滤已在
+// 上面做过，粘性优先于配置顺序，但排在「显式可用」之后没有意义——列表里全可用。
+// strong=true（tools/json_schema 请求）时跳过运行时标记为不支持 tools 的渠道。
+func (r *Router) selectModel(req *ChatRequest, sessKey string, strong bool) []Candidate {
 	need := req.NeedTokens()
 	now := time.Now().UnixMilli()
 	r.mu.RLock()
@@ -152,6 +157,11 @@ func (r *Router) selectModel(req *ChatRequest) []Candidate {
 	for ci := range cfg.Channels {
 		ch := &cfg.Channels[ci]
 		if !ch.Enabled {
+			continue
+		}
+		// 强连贯请求（tools/json_schema）跳过不支持该参数的渠道：纯文本渠道
+		// 只会回 400，交给它就是浪费一次上游往返
+		if strong && r.noTools[ch.Name] {
 			continue
 		}
 		for _, m := range ch.Models {
@@ -179,6 +189,27 @@ func (r *Router) selectModel(req *ChatRequest) []Candidate {
 	}
 
 	sortCandidates(all)
+	// 粘性重排：粘性模型提到最前（冷却的候选在上面已被过滤，不会钉在坏模型上）
+	if sessKey != "" {
+		stickyTTLNow := stickyWeakTTL
+		if strong {
+			stickyTTLNow = stickyTTL
+		}
+		if skm := r.sticky.Lookup(sessKey, now, stickyTTLNow); skm != "" {
+			for i, c := range all {
+				if c.Key == skm {
+					if i > 0 {
+						out := make([]Candidate, 0, len(all))
+						out = append(out, c)
+						out = append(out, all[:i]...)
+						out = append(out, all[i+1:]...)
+						all = out
+					}
+					break
+				}
+			}
+		}
+	}
 	return all
 }
 
@@ -442,6 +473,33 @@ func (r *Router) reportFailure(modelKey string) {
 	st.LastUsedAt = time.Now().UnixMilli()
 	r.mu.Unlock()
 	r.dirty.Store(true)
+}
+
+// BlacklistModel 把 channel:model 拉黑一段时间（404：渠道没这个模型）。
+// 与 reportFailure 的区别：不记模型失败（ErrCount/ConsecFails 不动）——
+// 模型本身没坏，是渠道没这个货；只让 selectModel 在冷却期内过滤掉它。
+func (r *Router) BlacklistModel(modelKey string, d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.stats.Models[modelKey]
+	if st == nil {
+		st = &ModelStats{}
+		r.stats.Models[modelKey] = st
+	}
+	st.CooldownUntil = time.Now().Add(d).UnixMilli()
+	st.LastUsedAt = time.Now().UnixMilli()
+	r.dirty.Store(true)
+}
+
+// LearnNoTools 标记某渠道不支持 tools（上游 400 且错误信息含 tool）：
+// 强连贯请求直接跳过该渠道，不浪费一次上游往返。运行时内存，重启即失。
+func (r *Router) LearnNoTools(channelName string) {
+	if channelName == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noTools[channelName] = true
 }
 
 func ema(prev, next float64, alpha float64) float64 {

@@ -34,6 +34,8 @@ Reordering happens on the **Models** page with the ▲▼ buttons on each row, a
 
 Within a single provider, models are picked from measured data: ones with enough request samples rank first, then **error rate beats speed and load** (a steady-but-slow model must not lose to a fast-but-flaky one), ties on error rate spread by load, and only then first token; models without enough samples keep their config order at the back (cold start). All measured, nothing to fill in.
 
+Channels are not always equally capable: some do not support tool calls. The gateway grades requests by their features — requests carrying `tools` or `functions`, or with `response_format` set to `json_schema`, are "strongly coherent": they are pinned by stickiness for 30 minutes and automatically skip channels that were marked at runtime as not supporting tools (a channel gets marked after answering 400 to a tools-carrying request, and the mark clears on restart). Plain-text requests are "weakly coherent": stickiness lasts only 5 minutes, and a 429 switches to another candidate right away instead of waiting out a backoff.
+
 ## Configuration (summary)
 
 - The config file is `dist/config.json`, and what the **Models** page saves is exactly it; changes take effect within about a second (providers, keys, quotas), while port and listen-address changes need a restart
