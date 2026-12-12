@@ -490,6 +490,50 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// ---------- /api/autostart 开机启动开关（Windows：注册表 Run 键） ----------
+
+// handleAPIAutoStart GET 读注册表真实状态；POST {enabled} 写入注册表。
+// 返回的是系统真实状态，不是「请求的值」——界面据此如实显示勾选结果。
+func (s *Server) handleAPIAutoStart(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if !isLoopback(r) && !s.adminAuthorized(r) {
+			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
+		enabled, err := autoStartEnabled()
+		if err != nil {
+			writeJSON(w, map[string]any{"enabled": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"enabled": enabled})
+	case http.MethodPost:
+		if !s.adminAuthorized(r) {
+			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+			return
+		}
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1)).Decode(&body); err != nil {
+			writeErrJSON(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+		if body.Enabled == nil {
+			writeErrJSON(w, http.StatusBadRequest, "enabled is required")
+			return
+		}
+		if err := applyAutoStart(*body.Enabled); err != nil {
+			writeErrJSON(w, http.StatusBadRequest, "开机启动设置失败："+err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
 // ---------- /api/open-config（需鉴权） ----------
 
 // handleAPIOpenConfig 用系统默认程序打开 config.json。

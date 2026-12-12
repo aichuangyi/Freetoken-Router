@@ -17,3 +17,18 @@ func TestExpandEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoStartDefault(t *testing.T) {
+	// 开机启动默认开启：nil（老配置没这个字段）按 true 处理
+	var c Config
+	if !c.AutoStartEnabled() {
+		t.Fatal("AutoStartEnabled() 默认应为 true")
+	}
+	on, off := true, false
+	if !(&Config{AutoStart: &on}).AutoStartEnabled() {
+		t.Fatal("AutoStart=true 应为 true")
+	}
+	if (&Config{AutoStart: &off}).AutoStartEnabled() {
+		t.Fatal("AutoStart=false 应为 false")
+	}
+}

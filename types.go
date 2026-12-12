@@ -15,6 +15,7 @@ type Config struct {
 	AdminToken  string       `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
 	OpenBrowser *bool        `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
 	AutoUpdate  *bool        `json:"auto_update,omitempty"`  // 可选：启动时自动检查并更新（默认 true）
+	AutoStart   *bool        `json:"auto_start,omitempty"`   // 可选：随 Windows 开机启动（默认 true）
 	Language    string       `json:"language,omitempty"`     // zh / en
 	Theme       string       `json:"theme,omitempty"`        // dark / light
 	Channels    []Channel    `json:"channels"`
@@ -40,6 +41,14 @@ func (c *Config) AutoUpdateEnabled() bool {
 		return true
 	}
 	return *c.AutoUpdate
+}
+
+// AutoStartEnabled 默认开启：装完希望开机就在。false 落盘后不再跟随系统启动。
+func (c *Config) AutoStartEnabled() bool {
+	if c == nil || c.AutoStart == nil {
+		return true
+	}
+	return *c.AutoStart
 }
 
 // Channel 一个上游 OpenAI 兼容渠道

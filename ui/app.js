@@ -72,6 +72,7 @@ const I18N = {
     'settings.uiToken': '管理口令（可选）', 'settings.uiTokenPh': '只保存在本浏览器',
     'settings.uiTokenHint': '只有从局域网其他设备打开本界面时才需要填：填访问令牌（或另设的 admin_token）才能改配置。本机打开不需要。',
     'settings.update': '更新', 'settings.autoUpdate': '启动时自动更新',
+    'settings.autoStart': '随系统开机启动', 'settings.autoStartFailed': '开机启动设置失败，请检查系统权限',
     'update.current': '当前版本', 'update.latest': '最新 {v}', 'update.check': '检查更新',
     'update.checking': '正在检查…', 'update.upToDate': '已是最新',
     'update.now': '立即更新', 'update.applying': '正在下载并替换，完成后窗口会自动重启',
@@ -185,6 +186,7 @@ const I18N = {
     'settings.tokenGen': 'Generate', 'settings.tokenPh': 'Click to generate',
     'settings.channels': 'Channels', 'settings.addChannel': '+ Add channel',
     'settings.update': 'Update', 'settings.autoUpdate': 'Update automatically on start',
+    'settings.autoStart': 'Start with Windows', 'settings.autoStartFailed': 'Failed to set auto-start; check system permissions',
     'update.current': 'Current', 'update.latest': 'latest {v}', 'update.check': 'Check',
     'update.checking': 'Checking…', 'update.upToDate': 'Up to date',
     'update.now': 'Update now', 'update.applying': 'Downloading and replacing — the window restarts by itself',
@@ -1122,6 +1124,11 @@ async function loadConfig() {
   $('cfgUiToken').value = state.token || '';
   $('cfgOpenBrowser').checked = cfg.open_browser !== false;
   $('cfgAutoUpdate').checked = cfg.auto_update !== false;
+  // 开机启动以注册表真实状态为准：用户在任务管理器禁用过也不说谎
+  try {
+    const st = await api('/api/autostart');
+    if (typeof st.enabled === 'boolean') $('cfgAutoStart').checked = st.enabled;
+  } catch (e) { /* 读不到注册表（非 Windows）：保持配置默认值 */ }
   renderClientEntry();
   state.channels = (cfg.channels || []).map((c) => Object.assign({}, c, {
     apiKey: (c.api_key || '').trim(),
@@ -1149,6 +1156,7 @@ function configPayload() {
     auth_token: $('cfgToken').value.trim(),
     open_browser: $('cfgOpenBrowser').checked,
     auto_update: $('cfgAutoUpdate').checked,
+    auto_start: $('cfgAutoStart').checked,
     language: lang,
     theme: theme,
     channels: state.channels.map((c) => ({
@@ -1181,6 +1189,12 @@ async function saveConfig() {
     if (cfg.auth_token) localStorage.setItem('ftr_token', cfg.auth_token);
     else localStorage.removeItem('ftr_token');
     $('cfgMsg').innerHTML = `<span class="badge on">${t('settings.saved')}</span>`;
+    // 开机启动开关同步到系统注册表：失败如实提示，不假装保存成功
+    try {
+      await api('/api/autostart', { method: 'POST', body: JSON.stringify({ enabled: $('cfgAutoStart').checked }) });
+    } catch (e) {
+      $('cfgMsg').innerHTML = `<span class="badge warn">${t('settings.autoStartFailed')}</span>`;
+    }
     await loadStatus();
     await loadConfig(); // 重新拉配置：listen 改成通配后，客户端入口要跟着出局域网地址
   } catch (e) {

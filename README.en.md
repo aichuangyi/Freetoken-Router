@@ -24,7 +24,7 @@ Double-clicking opens a standalone desktop window (WebView2 engine) with no addr
 | Logs | Tail of `freetoken-router.log` (last 300 lines), with optional 2-second auto refresh |
 | Settings | Add, remove and edit providers, API Keys and model lists; choose the interface language (Chinese / English) and theme (dark / light); enter the admin password when accessing remotely (stored in this browser only); saving hot-reloads immediately (port changes need a restart). Quota limits (`rpm/rpd/tpm/tpd`) are not in the UI — edit `config.json` when you need them |
 
-The window needs the system WebView2 runtime (Windows 10/11 normally ships it with Edge). When it is missing, the app falls back to the system browser and everything still works. Closing the window exits the program. Set `"open_browser": false` in `config.json` to run without a window. The program icon is embedded in the exe; see [docs/BUILD.md](docs/BUILD.md) if you want to change it.
+The window needs the system WebView2 runtime (Windows 10/11 normally ships it with Edge). When it is missing, the app falls back to the system browser and everything still works. Closing the window keeps the program in the system tray: click the icon to show the window, right-click it for Open window / Quit; minimizing shrinks to the task bar (Windows default). Auto-start on boot is the "随系统开机启动" checkbox in Settings (on by default; written to the registry, visible and disable-able in Task Manager; if Windows disables it there, Windows wins). Set `"open_browser": false` in `config.json` to run without a window. The program icon is embedded in the exe; see [docs/BUILD.md](docs/BUILD.md) if you want to change it.
 
 ## Routing: provider order
 

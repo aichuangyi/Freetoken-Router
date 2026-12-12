@@ -64,6 +64,16 @@ func runDesktop(url string) bool {
 	if w == nil {
 		return false
 	}
+	// 托盘：× 关闭窗口 → 隐藏到右下角驻留，单击图标显示窗口，右键菜单「打开窗口 / 退出」。
+	// 关机/注销等系统消息不经子类拦截，一切照旧退出（以系统为主）。
+	if win := w.Window(); win != nil {
+		trayInstance.start(windows.Handle(win))
+		currentTray = &trayInstance
+		defer func() {
+			currentTray = nil
+			trayInstance.stop()
+		}()
+	}
 	defer w.Destroy()
 
 	w.Navigate(url)

@@ -45,6 +45,16 @@ func main() {
 		fatalStartup(err.Error())
 	}
 
+	// 开机自启动：注册表值不存在时按配置默认（开启）写入一次；
+	// 之后注册表值存在（无论用户还是系统在任务管理器里禁用过）就一律不动——以系统为准。
+	if cfg.AutoStartEnabled() {
+		if enabled, err := autoStartEnabled(); err == nil && !enabled {
+			if err := applyAutoStart(true); err != nil {
+				log.Printf("[autostart] %v", err)
+			}
+		}
+	}
+
 	// 待应用的更新包（上次点「取消」时已后台下载好）：开界面之前就换上并重启，
 	// 用户打开软件直接就是最新版，不经历「先跑旧版、过一会又重启」。
 	if applyPendingUpdate() {
@@ -75,7 +85,7 @@ func main() {
 	mux.HandleFunc("/api/config", srv.handleAPIConfig)
 	mux.HandleFunc("/api/logs", srv.handleAPILogs)
 	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
-	mux.HandleFunc("/api/models", srv.handleAPIModels)
+	mux.HandleFunc("/api/autostart", srv.handleAPIAutoStart)
 	mux.HandleFunc("/api/open-config", srv.handleAPIOpenConfig)
 	mux.HandleFunc("/api/open-url", srv.handleAPIOpenURL)
 	mux.HandleFunc("/api/update", srv.handleAPIUpdate)
