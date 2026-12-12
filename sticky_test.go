@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,19 +105,19 @@ func TestDayQuotaRemaining(t *testing.T) {
 	}}
 	r := NewRouter(cfg, stats, "")
 	t.Cleanup(r.Close)
-	if got := r.dayQuotaRemaining(&cfg.Channels[0], "k1", 0); got < 0.09 || got > 0.11 {
+	if got := r.dayQuotaRemaining(&cfg.Channels[0], "k1", time.Now().UnixMilli()); got < 0.09 || got > 0.11 {
 		t.Fatalf("RPD 剩余应为 0.1，实际 %v", got)
 	}
 	stats.Keys["k1"].DayReqs = 0
 	stats.Keys["k1"].DayTokens = 900
-	if got := r.dayQuotaRemaining(&cfg.Channels[0], "k1", 0); got < 0.09 || got > 0.11 {
+	if got := r.dayQuotaRemaining(&cfg.Channels[0], "k1", time.Now().UnixMilli()); got < 0.09 || got > 0.11 {
 		t.Fatalf("TPD 更紧时应取 TPD，实际 %v", got)
 	}
 	// 未配置额度：满额
 	cfg2 := &Config{Channels: []Channel{{Name: "a"}}}
 	r2 := NewRouter(cfg2, stats, "")
 	t.Cleanup(r2.Close)
-	if got := r2.dayQuotaRemaining(&cfg2.Channels[0], "k1", 0); got != 1 {
+	if got := r2.dayQuotaRemaining(&cfg2.Channels[0], "k1", time.Now().UnixMilli()); got != 1 {
 		t.Fatalf("未配置额度应返回 1，实际 %v", got)
 	}
 }
@@ -180,6 +182,11 @@ func TestRequestNeedsTools(t *testing.T) {
 		{`{"functions":[{}]}`, true},
 		{`{"response_format":{"type":"json_schema"}}`, true},
 		{`{"response_format":{"type":"text"}}`, false},
+		{`null`, false},                         // 非对象
+		{`[1,2]`, false},                        // 数组不是对象
+		{`{"unknown":{"tools":[{}]}}`, false},   // tools 嵌在未知键下不算顶层
+		{`{"tools":[{}],"junk":[1,2,3]}`, true}, // 未知键照常跳过
+		{`{"response_format":{"type":"json_schema","schema":{"a":1}}}`, true},
 	}
 	for _, c := range cases {
 		if got := requestNeedsTools([]byte(c.body)); got != c.want {
@@ -235,5 +242,60 @@ func TestSelectModelNoToolsFilter(t *testing.T) {
 	}
 	if got := len(r.selectModel(req, "", false)); got != 2 {
 		t.Fatalf("弱连贯不受 noTools 影响，应有 2 个候选，实际 %d", got)
+	}
+}
+
+// v1.3.1 审核 P2：StickyStore 并发读写混压——LRU 顺序与条目数不失控（无 -race 环境下的结构验证）
+func TestStickyConcurrentStress(t *testing.T) {
+	st := newStickyStore()
+	var wg sync.WaitGroup
+	for g := 0; g < 100; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			key := fmt.Sprintf("k-%d", id)
+			for i := 0; i < 50; i++ {
+				st.RememberWithTTL(key, "ch:model", time.Now().UnixMilli(), stickyTTL)
+				if st.Lookup(key, time.Now().UnixMilli(), stickyTTL) == "" {
+					t.Errorf("goroutine %d 第 %d 轮：刚写入的条目查不到", id, i)
+				}
+				if id%7 == 0 {
+					st.Forget(key)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	seen := map[string]bool{}
+	for _, k := range st.order {
+		if seen[k] {
+			t.Fatalf("order 出现重复条目: %s", k)
+		}
+		seen[k] = true
+	}
+	if len(st.order) != len(st.entries) {
+		t.Fatalf("order=%d 与 entries=%d 不一致", len(st.order), len(st.entries))
+	}
+	if len(st.entries) > stickyMaxEntries {
+		t.Fatalf("条目数 %d 超过上限 %d", len(st.entries), stickyMaxEntries)
+	}
+}
+
+// v1.3.1 审核 P2：非回环监听（含 ::）才加来源前缀，回环不加
+func TestLanSessionPrefix(t *testing.T) {
+	if lanSessionPrefix("127.0.0.1", "127.0.0.1:1234") != "" {
+		t.Fatal("回环监听不该加前缀")
+	}
+	if lanSessionPrefix("localhost", "127.0.0.1:9") != "" {
+		t.Fatal("localhost 监听不该加前缀")
+	}
+	got := lanSessionPrefix("::", "[::1]:5555")
+	if !strings.HasPrefix(got, "lan:[::1]:") {
+		t.Fatalf(":: 监听应加来源前缀，得到 %q", got)
+	}
+	got = lanSessionPrefix("0.0.0.0", "192.168.1.9:7000")
+	if got != "lan:192.168.1.9:" {
+		t.Fatalf("0.0.0.0 监听的前缀错误: %q", got)
 	}
 }

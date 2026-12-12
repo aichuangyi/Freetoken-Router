@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -705,5 +706,49 @@ func TestLearnNoToolsFrom400(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&bCalls); got != 3 {
 		t.Fatalf("b calls = %d, want 3", got)
+	}
+}
+
+// v1.3.1 审核 P1：候选遍历总上限——5 家全 429（强连贯退避用尽）也只试前 3 家
+func TestFailoverCandidateCap(t *testing.T) {
+	var mu sync.Mutex
+	used := map[string]int{}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		used[r.Header.Get("Authorization")]++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+	}))
+	defer up.Close()
+
+	cfg := &Config{Port: 34567, Channels: []Channel{}}
+	for i := 0; i < 5; i++ {
+		name := string(rune('a' + i))
+		cfg.Channels = append(cfg.Channels, Channel{Name: name, BaseURL: up.URL,
+			APIKeys: []string{"k" + name + name}, Models: []string{"m"}, Enabled: true})
+	}
+
+	ts, _ := newTestServer(t, cfg)
+	code, _ := postChat(t, ts, `{"model":"freetoken-auto","tools":[{}],"messages":[{"role":"user","content":"hi"}]}`)
+	if code == http.StatusOK {
+		t.Fatal("全 429 不该成功")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for i := 3; i < 5; i++ {
+		name := string(rune('a' + i))
+		if used["k"+name+name] != 0 {
+			t.Fatalf("候选 #%d（%s）不该被调用，used=%v", i, name, used)
+		}
+	}
+	total := 0
+	for _, n := range used {
+		total += n
+	}
+	if total == 0 {
+		t.Fatal("没有任何候选被调用")
 	}
 }

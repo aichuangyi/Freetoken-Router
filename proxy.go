@@ -24,6 +24,8 @@ const (
 	keyCoolBase           = 30 * time.Second // 429 key 冷却基准，对齐免费层分钟窗口
 	keyCoolMax            = 60 * time.Second // 有 Retry-After 时冷却取 min(RetryAfter, 60s)
 	maxCallsPerCandidate  = 5                // 单候选上游调用硬上限（退避 2 + 5xx 重试 1 + 余量）
+	maxCandidates         = 3                // 一次请求最多尝试的候选数（对齐 v1.2.x 语义）
+	failoverBudget        = 45 * time.Second // 候选遍历整体截止：超时不再切换，直接回最后一个错误
 	modelNotFoundCooldown = 10 * time.Minute // 404：channel:model 拉黑时长（渠道没这个模型，不是模型坏了）
 )
 
@@ -156,14 +158,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 // serveWithFailover 依次尝试候选；只有在上游响应未提交给客户端时才允许换下一个
 func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, cands []Candidate, sessKey string, strong bool) {
 	lastErr := ""
+	// 候选遍历总预算：最多 maxCandidates 个候选、整体 failoverBudget。删掉 maxAttempts=3 后
+	// 这是唯一兜底——否则 8 家全 429 的强连贯请求会串行睡满约 32s，客户端 60s 超时被打穿。
+	failoverDeadline := time.Now().Add(failoverBudget)
 
-	for _, cand := range cands {
+	for i, cand := range cands {
+		if i >= maxCandidates {
+			break
+		}
 		// 每个服务商只有一把 key：这层循环只为处理 ${ENV} 占位符没配好的情况（视为失效后自然退出）
 		// 429 退避与 5xx 重试各自独立计数，不与候选切换共用预算：否则退避会把切换机会挤掉。
 		backoffTries := 0
 		retried5xx := false
 		calls := 0
-		for calls < maxCallsPerCandidate {
+		for calls < maxCallsPerCandidate && time.Now().Before(failoverDeadline) {
 			calls++
 			now := time.Now().UnixMilli()
 			key, keyID, ok := s.router.pickKey(cand.Channel, cand.Model, now)
@@ -218,17 +226,23 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				// 否则一次 429 就把模型打进 30s+ 冷却，「切走反而更糟」。
 				ra := retryAfterSeconds(resp)
 				snippet := drainClose(resp.Body)
-				cancel()
 				if strong && (ra == 0 || ra <= retryAfterBackoffMax) && backoffTries < maxBackoffTries {
 					// 强连贯：Retry-After 缺失或很短时原地短退避重试，覆盖 sensenova 这类
 					// 「调几次后窗口重置」的场景；总等待 ≤ 6s，交互式可接受。
 					// 注意不能在这里 CoolKey：冷却中的 key 会被 pickKey 跳过，
 					// 单 key 渠道的「原地重试」会退化成换候选；退避睡眠本身就是限速。
+					// cancel 放在退避之后：ctx 活着才能被客户端断开打断，白睡的 1~3s 省掉。
+					if !time.Now().Before(failoverDeadline) {
+						cancel()
+						break
+					}
 					backoffTries++
-					sleepBackoff(backoffTries)
+					sleepBackoff(ctx, backoffTries)
+					cancel()
 					log.Printf("[route] %s 返回 429，%s 后原地重试（第 %d/%d 次）", cand.Key, backoffLabel(backoffTries), backoffTries, maxBackoffTries)
 					continue
 				}
+				cancel()
 				// 换候选：弱连贯（纯文本）没有风格/工具连贯性要保，直接走这里；
 				// 强连贯则是退避用尽或上游明说等不起（Retry-After > 3s）。
 				// key 按 Retry-After 冷却（缺失按基准 30s，封顶 60s）。
@@ -237,6 +251,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				log.Printf("[route] %s 返回 429（Retry-After=%ds），key 冷却 %s 后换候选", cand.Key, ra, coolForRetryAfter(ra))
 				break
 			}
+
 			if retryableStatus(status) {
 				snippet := drainClose(resp.Body)
 				cancel()
@@ -653,13 +668,18 @@ func coolForRetryAfter(ra int) time.Duration {
 	return d
 }
 
-// sleepBackoff 429 原地退避：1s、3s，各加 0~500ms 抖动
-func sleepBackoff(n int) {
+// sleepBackoff 429 原地退避：1s、3s，各加 0~500ms 抖动；ctx 取消（客户端断开）立即返回
+func sleepBackoff(ctx context.Context, n int) {
 	base := 3 * time.Second
 	if n < 2 {
 		base = 1 * time.Second
 	}
-	time.Sleep(base + time.Duration(rand.Intn(500))*time.Millisecond)
+	t := time.NewTimer(base + time.Duration(rand.Intn(500))*time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
 }
 
 func backoffLabel(n int) string {
@@ -817,24 +837,39 @@ func jsonErrorMsg(body []byte) string {
 // response_format 指定 json_schema）：轻量 map 解析，不改 ChatRequest 结构——
 // ChatRequest 只关心路由必需字段，tools 的内容不参与路由决策。
 func requestNeedsTools(body []byte) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
-		return false
+	// 流式只扫顶层键：大 body（多模态 32MB）不整包 Unmarshal，也不建整张 map
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false // 不是 JSON 对象（或解析失败）：按不需要工具处理
 	}
-	for _, k := range []string{"tools", "functions"} {
-		if raw, ok := fields[k]; ok {
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, _ := keyTok.(string)
+		switch key {
+		case "tools", "functions":
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return false
+			}
 			t := bytes.TrimSpace(raw)
 			if len(t) > 0 && string(t) != "null" && string(t) != "[]" {
 				return true
 			}
-		}
-	}
-	if raw, ok := fields["response_format"]; ok {
-		var rf struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(raw, &rf) == nil && rf.Type == "json_schema" {
-			return true
+		case "response_format":
+			var rf struct {
+				Type string `json:"type"`
+			}
+			if err := dec.Decode(&rf); err == nil && rf.Type == "json_schema" {
+				return true
+			}
+		default:
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return false
+			}
 		}
 	}
 	return false

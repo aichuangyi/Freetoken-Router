@@ -168,15 +168,15 @@ func (r *Router) dayQuotaRemaining(ch *Channel, keyID string, now int64) float64
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if ch.RPD > 0 {
-		if ks := q.st(keyID); ks != nil {
-			if f := 1 - float64(ks.DayReqs)/float64(ch.RPD); f < frac {
+		if reqs, _ := q.dayUsage(keyID, now); reqs > 0 {
+			if f := 1 - float64(reqs)/float64(ch.RPD); f < frac {
 				frac = f
 			}
 		}
 	}
 	if ch.TPD > 0 {
-		if ks := q.st(keyID); ks != nil {
-			if f := 1 - float64(ks.DayTokens)/float64(ch.TPD); f < frac {
+		if _, tokens := q.dayUsage(keyID, now); tokens > 0 {
+			if f := 1 - float64(tokens)/float64(ch.TPD); f < frac {
 				frac = f
 			}
 		}
@@ -184,9 +184,19 @@ func (r *Router) dayQuotaRemaining(ch *Channel, keyID string, now int64) float64
 	return frac
 }
 
-// lanSessionPrefix LAN 模式下给指纹加来源地址前缀（非 LAN 返回空串）
+// isLoopbackListen 监听地址是不是纯回环（只有回环监听才没有「多客户端」问题）
+func isLoopbackListen(listen string) bool {
+	switch listen {
+	case "", "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+// lanSessionPrefix 非回环监听（LAN / 通配 0.0.0.0、::）给指纹加来源地址前缀，
+// 避免不同客户端共用指纹串台；回环监听返回空串。
 func lanSessionPrefix(listen, remoteAddr string) string {
-	if listen != "0.0.0.0" || remoteAddr == "" {
+	if isLoopbackListen(listen) || remoteAddr == "" {
 		return ""
 	}
 	host := remoteAddr

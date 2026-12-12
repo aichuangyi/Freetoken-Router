@@ -28,7 +28,7 @@ The window needs the system WebView2 runtime (Windows 10/11 normally ships it wi
 
 ## Routing: provider order
 
-Set the client's `model` to **`freetoken-auto`** (the only model listed by `/v1/models`). The gateway walks the `channels` array in `config.json` in order: **the topmost provider is tried first**, and it only falls back to the next one when quota runs out, when the provider has entered cooldown after repeated failures, or when the request does not fit. `model` set to `auto` (or left empty) behaves the same. You can also name a concrete model (e.g. `deepseek-ai/DeepSeek-V3`); the gateway then looks for a channel that serves it.
+Set the client's `model` to **`freetoken-auto`** (the only model listed by `/v1/models`). The gateway walks the `channels` array in `config.json` in order: **the topmost provider is tried first**, and it only falls back to the next one when quota runs out, when the provider has entered cooldown after repeated failures, or when the request does not fit. A single request tries at most 3 candidates with an overall 45-second budget; once it is exceeded the gateway stops switching and returns the last error. `model` set to `auto` (or left empty) behaves the same. You can also name a concrete model (e.g. `deepseek-ai/DeepSeek-V3`); the gateway then looks for a channel that serves it.
 
 Reordering happens on the **Models** page with the ▲▼ buttons on each row, and takes effect as soon as you save.
 

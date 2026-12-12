@@ -79,6 +79,16 @@ func (q *Quota) st(keyID string) *KeyStats {
 	return ks
 }
 
+// dayUsage 只读查询某 key 当日用量（不创建条目、不触发跨天重置；
+// 跨天的旧条目按 0 计——成功路径刚用过 st()，Day 必然是今天）。调用方必须持有 q.mu
+func (q *Quota) dayUsage(keyID string, now int64) (reqs, tokens int) {
+	ks := q.keys[keyID]
+	if ks == nil || ks.Day != dayKey(time.UnixMilli(now)) {
+		return 0, 0
+	}
+	return ks.DayReqs, ks.DayTokens
+}
+
 // mst 同上，key+model 维度（内存态，不写 stats.json）
 func (q *Quota) mst(id string) *KeyStats {
 	ks := q.modelDay[id]
