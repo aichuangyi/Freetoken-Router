@@ -4,6 +4,7 @@ package main
 
 import (
 	"embed"
+	"log"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -26,9 +27,6 @@ func trayIconBytes() []byte {
 
 var (
 	procShellNotifyIconW    = windows.NewLazySystemDLL("shell32.dll").NewProc("Shell_NotifyIconW")
-	procCreateWindowExW     = windows.NewLazySystemDLL("user32.dll").NewProc("CreateWindowExW")
-	procRegisterClassExW    = windows.NewLazySystemDLL("user32.dll").NewProc("RegisterClassExW")
-	procDestroyWindow       = windows.NewLazySystemDLL("user32.dll").NewProc("DestroyWindow")
 	procShowWindow          = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow")
 	procSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("SetForegroundWindow")
 	procCallWindowProcW     = windows.NewLazySystemDLL("user32.dll").NewProc("CallWindowProcW")
@@ -39,14 +37,12 @@ var (
 	procTrackPopupMenu      = windows.NewLazySystemDLL("user32.dll").NewProc("TrackPopupMenuW")
 	procDestroyMenu         = windows.NewLazySystemDLL("user32.dll").NewProc("DestroyMenu")
 	procPostMessageW        = windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
-	procCreateIconFromResEx = windows.NewLazySystemDLL("user32.dll").NewProc("CreateIconFromResourceExW")
+	procCreateIconFromResEx = windows.NewLazySystemDLL("user32.dll").NewProc("CreateIconFromResourceEx") // 注意：无 W 后缀，按原始字节解析
 	procLoadIconW           = windows.NewLazySystemDLL("user32.dll").NewProc("LoadIconW")
 	procDefWindowProcW      = windows.NewLazySystemDLL("user32.dll").NewProc("DefWindowProcW")
-	procGetModuleHandleW    = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 )
 
 const (
-	hwndMessage       = ^uintptr(0) - 3 // HWND_MESSAGE = (HWND)-3（x64 是 64 位的 -3）
 	wmUserBase        = 0x0400
 	trayCallbackMsg   = wmUserBase + 0x500 // 托盘回调消息 id（避开库内部用的 WM_USER 段）
 	trayCmdShowWindow = 1
@@ -83,11 +79,10 @@ type notifyIconData struct {
 	GuidItem    [16]byte
 }
 
-// tray 管理托盘图标与隐藏窗口的显示/退出回调。全部调用都发生在窗口消息循环线程，
-// 不需要加锁。
+// tray 管理托盘图标与主窗口的显示/退出回调。全部调用都发生在窗口消息循环线程，
+// 不需要加锁。直接用主窗口 HWND 做托盘消息窗口，不创建独立消息窗口。
 type tray struct {
-	hwnd      windows.Handle // 消息窗口（收托盘回调与菜单命令）
-	winHwnd   windows.Handle // 被子类化的主窗口
+	winHwnd   windows.Handle // 被子类化的主窗口（同时作为托盘消息窗口）
 	origProc  uintptr        // 主窗口原始窗口过程
 	iconAdded bool
 	icon      windows.Handle
@@ -97,16 +92,50 @@ type tray struct {
 // 消息循环线程内读写，不需要锁。
 var trayInstance tray
 
-// makeTrayIcon 从嵌入的 .ico 构造 HICON；失败时退回系统默认图标（诚实降级，
-// 而不是托盘没图标）。
+// makeTrayIcon 从嵌入的 .ico 构造 HICON。CreateIconFromResourceEx 需要的是
+// 单个图标的 DIB 数据（BITMAPINFOHEADER 开头），不是整个 .ico 文件——
+// 传整个文件（目录+多图像）必然失败。按 ICO 目录选最接近 32×32 的条目
+// （托盘标准尺寸），失败时退回系统默认图标（诚实降级，而不是托盘没图标）。
 func makeTrayIcon() windows.Handle {
 	ico := trayIconBytes()
-	if len(ico) > 6 {
+	if len(ico) < 6 {
+		return 0
+	}
+	count := int(uint16(ico[4]) | uint16(ico[5])<<8)
+	var bestOff, bestSz uint32
+	bestDiff := 1 << 30
+	for i := 0; i < count; i++ {
+		off := 6 + i*16
+		if off+16 > len(ico) {
+			break
+		}
+		w := int(ico[off])
+		if w == 0 {
+			w = 256
+		}
+		imageOff := uint32(ico[off+12]) | uint32(ico[off+13])<<8 | uint32(ico[off+14])<<16 | uint32(ico[off+15])<<24
+		imageSz := uint32(ico[off+8]) | uint32(ico[off+9])<<8 | uint32(ico[off+10])<<16 | uint32(ico[off+11])<<24
+		if imageOff+imageSz > uint32(len(ico)) || imageSz < 40 {
+			continue
+		}
+		diff := w - 32
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < bestDiff {
+			bestDiff = diff
+			bestOff = imageOff
+			bestSz = imageSz
+		}
+	}
+	if bestSz > 0 {
+		// (presbits, dwResSize, fIcon=1, dwVersion=0x30000, cx, cy, Usage=0)
 		h, _, _ := procCreateIconFromResEx.Call(
-			uintptr(unsafe.Pointer(&ico[6])),
-			uintptr(len(ico)-6),
+			uintptr(unsafe.Pointer(&ico[bestOff])),
+			uintptr(bestSz),
+			1,
 			iconVersion,
-			0, 0, 0, 0)
+			0, 0, 0)
 		if h != 0 {
 			return windows.Handle(h)
 		}
@@ -115,38 +144,10 @@ func makeTrayIcon() windows.Handle {
 	return windows.Handle(h)
 }
 
-// start 注册消息窗口、子类化主窗口（吞掉 WM_CLOSE）、加入托盘图标。
+// start 子类化主窗口（吞掉 WM_CLOSE）、加入托盘图标。
+// 直接用主窗口 HWND 做托盘消息窗口，不创建独立消息窗口。
 func (t *tray) start(winHwnd windows.Handle) {
 	t.winHwnd = winHwnd
-	class, _ := windows.UTF16PtrFromString("FtrTrayHost")
-	var wc struct {
-		CbSize        uint32
-		Style         uint32
-		LpfnWndProc   uintptr
-		CbClsExtra    int32
-		CbWndExtra    int32
-		HInstance     windows.Handle
-		HIcon         windows.Handle
-		HCursor       windows.Handle
-		HbrBackground windows.Handle
-		LpszMenuName  *uint16
-		LpszClassName *uint16
-		HIconSm       windows.Handle
-	}
-	wc.CbSize = uint32(unsafe.Sizeof(wc))
-	wc.LpfnWndProc = windows.NewCallback(trayWndProc)
-	inst, _, _ := procGetModuleHandleW.Call(0)
-	wc.HInstance = windows.Handle(inst)
-	wc.LpszClassName = class
-	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-
-	win, _, _ := procCreateWindowExW.Call(
-		0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0,
-		uintptr(hwndMessage), 0, uintptr(wc.HInstance), 0)
-	t.hwnd = windows.Handle(win)
-	if win == 0 {
-		return // 消息窗口创建失败：托盘不可用，× 关闭照旧退出（诚实降级）
-	}
 
 	// 子类化主窗口：WM_CLOSE 不交给库（库会直接销毁窗口退出），改为隐藏到托盘
 	orig, _, _ := procGetWindowLongPtrW.Call(uintptr(winHwnd), gwlpWndProc)
@@ -154,15 +155,23 @@ func (t *tray) start(winHwnd windows.Handle) {
 	procSetWindowLongPtrW.Call(uintptr(winHwnd), gwlpWndProc, windows.NewCallback(traySubclassProc))
 
 	t.icon = makeTrayIcon()
+	if t.icon == 0 {
+		log.Printf("tray: makeTrayIcon returned 0")
+	}
 	var nid notifyIconData
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
-	nid.HWnd = t.hwnd
+	nid.HWnd = t.winHwnd
 	nid.UFlags = nifMessage | nifIcon | nifTip
 	nid.CallbackMsg = trayCallbackMsg
 	nid.HIcon = t.icon
 	copyUTF16(&nid.SzTip, "FreeToken Router")
-	procShellNotifyIconW.Call(1, uintptr(unsafe.Pointer(&nid))) // NIM_ADD = 1
-	t.iconAdded = true
+	ret, _, errno := procShellNotifyIconW.Call(1, uintptr(unsafe.Pointer(&nid))) // NIM_ADD = 1
+	if ret == 0 {
+		log.Printf("tray: Shell_NotifyIconW NIM_ADD failed, errno=%v hwnd=%v icon=%v", errno, t.winHwnd, t.icon)
+	} else {
+		log.Printf("tray: Shell_NotifyIconW NIM_ADD ok, hwnd=%v icon=%v", t.winHwnd, t.icon)
+	}
+	t.iconAdded = ret != 0
 }
 
 // stop 移除托盘图标（幂等：退出路径与菜单退出都会走到）。
@@ -170,13 +179,9 @@ func (t *tray) stop() {
 	if t.iconAdded {
 		var nid notifyIconData
 		nid.CbSize = uint32(unsafe.Sizeof(nid))
-		nid.HWnd = t.hwnd
+		nid.HWnd = t.winHwnd
 		procShellNotifyIconW.Call(2, uintptr(unsafe.Pointer(&nid))) // NIM_DELETE = 2
 		t.iconAdded = false
-	}
-	if t.hwnd != 0 {
-		procDestroyWindow.Call(uintptr(t.hwnd))
-		t.hwnd = 0
 	}
 }
 
@@ -195,36 +200,6 @@ func (t *tray) showWindow() {
 	procSetForegroundWindow.Call(uintptr(t.winHwnd))
 }
 
-// trayWndProc 消息窗口过程：托盘回调（单击/右键）与菜单命令。
-func trayWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
-	switch msg {
-	case trayCallbackMsg:
-		switch lparam {
-		case 0x0202: // WM_LBUTTONUP：单击显示窗口
-			if t := currentTray; t != nil {
-				t.showWindow()
-			}
-		case 0x0205: // WM_RBUTTONUP：右键弹菜单
-			if t := currentTray; t != nil {
-				t.showMenu()
-			}
-		}
-	case 0x0112: // WM_COMMAND：菜单项点击
-		switch wparam {
-		case trayCmdShowWindow:
-			if t := currentTray; t != nil {
-				t.showWindow()
-			}
-		case trayCmdQuit:
-			if t := currentTray; t != nil {
-				t.quit()
-			}
-		}
-	}
-	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wparam, lparam)
-	return r
-}
-
 // showMenu 右键菜单：打开窗口 / 退出。TrackPopupMenu 要求调用前激活窗口、
 // 调用后补一条 WM_NULL，否则菜单点不消失（Windows 的老毛病）。
 func (t *tray) showMenu() {
@@ -233,11 +208,11 @@ func (t *tray) showMenu() {
 	quitLabel, _ := windows.UTF16PtrFromString("退出")
 	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdShowWindow, uintptr(unsafe.Pointer(showLabel)))
 	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdQuit, uintptr(unsafe.Pointer(quitLabel)))
-	procSetForegroundWindow.Call(uintptr(t.hwnd))
+	procSetForegroundWindow.Call(uintptr(t.winHwnd))
 	cmd, _, _ := procTrackPopupMenu.Call(
-		uintptr(menu), tpmReturnCmd|tpmRightButton, 0, 0, 0, uintptr(t.hwnd), 0)
+		uintptr(menu), tpmReturnCmd|tpmRightButton, 0, 0, 0, uintptr(t.winHwnd), 0)
 	procDestroyMenu.Call(uintptr(menu))
-	procPostMessageW.Call(uintptr(t.hwnd), 0x0000, 0, 0) // WM_NULL
+	procPostMessageW.Call(uintptr(t.winHwnd), 0x0000, 0, 0) // WM_NULL
 	switch cmd {
 	case trayCmdShowWindow:
 		t.showWindow()
@@ -247,14 +222,26 @@ func (t *tray) showMenu() {
 }
 
 // traySubclassProc 主窗口子类过程：吞掉 WM_CLOSE（改为隐藏到托盘），
-// 其余消息（含 WM_QUERYENDSESSION/WM_ENDSESSION——关机注销以系统为准）
-// 原样交给库的窗口过程。
+// 处理托盘回调消息（单击/右键），其余消息（含 WM_QUERYENDSESSION/WM_ENDSESSION——
+// 关机注销以系统为准）原样交给库的窗口过程。
 func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
-	if msg == 0x0010 { // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 隐藏而不是退出
+	switch msg {
+	case 0x0010: // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 隐藏而不是退出
 		if t := currentTray; t != nil {
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
+	case trayCallbackMsg:
+		// 托盘回调：单击显示窗口，右键弹菜单
+		if t := currentTray; t != nil {
+			switch lparam {
+			case 0x0202: // WM_LBUTTONUP
+				t.showWindow()
+			case 0x0205: // WM_RBUTTONUP
+				t.showMenu()
+			}
+		}
+		return 0
 	}
 	if t := currentTray; t != nil && t.origProc != 0 {
 		r, _, _ := procCallWindowProcW.Call(t.origProc, hwnd, msg, wparam, lparam)
