@@ -76,19 +76,7 @@ func main() {
 	router := NewRouter(cfg, stats, configPath())
 	srv := &Server{router: router}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/chat/completions", srv.handleChat)
-	mux.HandleFunc("/v1/models", srv.handleModels)
-	mux.HandleFunc("/", srv.handleRoot)
-	mux.HandleFunc("/api/status", srv.handleAPIStatus)
-	mux.HandleFunc("/api/stats", srv.handleAPIStats)
-	mux.HandleFunc("/api/config", srv.handleAPIConfig)
-	mux.HandleFunc("/api/logs", srv.handleAPILogs)
-	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
-	mux.HandleFunc("/api/autostart", srv.handleAPIAutoStart)
-	mux.HandleFunc("/api/open-config", srv.handleAPIOpenConfig)
-	mux.HandleFunc("/api/open-url", srv.handleAPIOpenURL)
-	mux.HandleFunc("/api/update", srv.handleAPIUpdate)
+	mux := newMux(srv)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),
@@ -288,4 +276,27 @@ func listenWithRetry(addr string, window time.Duration) (net.Listener, error) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// newMux 注册全部 HTTP 路由。
+// 抽成函数是为了让测试能直接检查路由表：v1.4.0 加开机自启动时把
+// /api/autostart 那一行写成了「替换」而不是「新增」，顺手覆盖掉了
+// /api/models 的注册，于是界面里每一处「拉取模型清单」都拿到
+// 404 page not found（兜底路由只认 /、/ui/、/status），一直坏到 v1.4.3。
+func newMux(srv *Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/chat/completions", srv.handleChat)
+	mux.HandleFunc("/v1/models", srv.handleModels)
+	mux.HandleFunc("/", srv.handleRoot)
+	mux.HandleFunc("/api/status", srv.handleAPIStatus)
+	mux.HandleFunc("/api/stats", srv.handleAPIStats)
+	mux.HandleFunc("/api/config", srv.handleAPIConfig)
+	mux.HandleFunc("/api/logs", srv.handleAPILogs)
+	mux.HandleFunc("/api/probe", srv.handleAPIProbe)
+	mux.HandleFunc("/api/models", srv.handleAPIModels)
+	mux.HandleFunc("/api/autostart", srv.handleAPIAutoStart)
+	mux.HandleFunc("/api/open-config", srv.handleAPIOpenConfig)
+	mux.HandleFunc("/api/open-url", srv.handleAPIOpenURL)
+	mux.HandleFunc("/api/update", srv.handleAPIUpdate)
+	return mux
 }
