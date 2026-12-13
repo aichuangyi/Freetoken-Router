@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
-	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,29 +15,46 @@ import (
 // 样本攒够之前，模型保持配置顺序，靠已测模型的冷却/额度用尽自然轮到它。
 const modelScoreMinSamples = 5
 
+// 滑动窗口冷却（v1.5.0）：最近 recentWindow 次里失败 ≥ recentFailThreshold 次就冷却。
+// 窗口没填满时只看连续失败——5 次里挂 2 次就被打入冷宫是冤枉。
+const (
+	recentWindow        = 10
+	recentFailThreshold = 5
+)
+
 // Candidate 一个候选目标（渠道 + 模型，key 在尝试时选定）
 type Candidate struct {
-	Channel  *Channel
-	Model    string
-	APIKey   string
-	KeyID    string
-	Key      string  // "channel:model"，模型统计维度
-	TTFT     float64 // ms，优先实测
-	TPS      float64
-	ErrRate  float64
-	Load     int64 // 累计请求数，同档位内用来摊平流量
-	Limits   ModelLimits
-	ChOrder  int  // 渠道在配置数组里的下标：服务商顺序即调用顺序，排序时最优先
-	Measured bool // 实测样本已达门槛：只有它为 true 时实测数据才参与排序
+	Channel    *Channel
+	Model      string
+	APIKey     string
+	KeyID      string
+	Key        string  // "channel:model"，模型统计维度
+	TTFT       float64 // ms，优先实测
+	TPS        float64
+	ErrRate    float64
+	Load       int64 // 累计请求数，同档位内用来摊平流量
+	Limits     ModelLimits
+	ChOrder    int    // 渠道在配置数组里的下标（L2）：服务商顺序即调用顺序
+	Family     string // 模型族 ID（L1）：同族模型在候选里挨在一起
+	FamilyRank int    // 族在 priorityList 里的下标，越小越优先
+	MOrder     int    // 模型在渠道 Models 数组里的下标（L3）：渠道内 ▲▼ 改的就是它
 }
 
 // Router 持有配置、模型统计与 key 配额；配置支持热重载
 type Router struct {
-	mu        sync.RWMutex
-	cfg       *Config
-	stats     *StatsFile
-	quota     *Quota
-	sticky    *StickyStore    // 会话粘性（v1.3）：同会话窗口内固定模型
+	mu     sync.RWMutex
+	cfg    *Config
+	stats  *StatsFile
+	quota  *Quota
+	sticky *StickyStore // 会话粘性（v1.3）：同会话窗口内固定模型
+	// familyCooldown 族级冷却（v1.5.0）：整族候选都 429 后把该族排到候选末尾一段时间。
+	// 只影响顺序、不删候选；纯内存，重启即失。
+	familyCooldown map[string]int64
+	// priorityList 缓存：配置指针或用户 model_priority 变了才重算（见 priorityList）
+	prioMu    sync.Mutex
+	prioCfg   *Config
+	prioUser  string
+	prioCache []string
 	noTools   map[string]bool // 渠道名 → 不支持 tools（v1.3 P2 运行时学习，不落盘）
 	cfgPath   string
 	cfgMtime  time.Time
@@ -51,13 +68,14 @@ type Router struct {
 
 func NewRouter(cfg *Config, stats *StatsFile, cfgPath string) *Router {
 	r := &Router{
-		cfg:     cfg,
-		stats:   stats,
-		quota:   newQuota(stats.Keys),
-		sticky:  newStickyStore(),
-		noTools: make(map[string]bool),
-		cfgPath: cfgPath,
-		stop:    make(chan struct{}),
+		cfg:            cfg,
+		stats:          stats,
+		quota:          newQuota(stats.Keys),
+		sticky:         newStickyStore(),
+		familyCooldown: make(map[string]int64),
+		noTools:        make(map[string]bool),
+		cfgPath:        cfgPath,
+		stop:           make(chan struct{}),
 	}
 	if cfgPath != "" {
 		if fi, err := os.Stat(cfgPath); err == nil {
@@ -144,43 +162,82 @@ func (r *Router) ReloadNow() error {
 	return nil
 }
 
-// selectModel 按服务商顺序返回排好序的候选列表（列表顺序即调用顺序）。
-// sessKey 非空时（freetoken-auto + 粘性开启）把粘性模型提到最前：冷却过滤已在
-// 上面做过，粘性优先于配置顺序，但排在「显式可用」之后没有意义——列表里全可用。
+// selectModel 按「模型族 → 渠道 → 渠道内模型」三层顺序返回候选（列表顺序即调用顺序）。
+// v1.5.0：族优先级是 L1，服务商配置顺序降为 L2，渠道内模型顺序是 L3——
+// 同族的模型会跨渠道挨在一起，而不是被服务商顺序切开。
+// 冷却的候选在这里过滤；族级冷却只把整族挪到末尾，不删（删了整族消失 = 直接 503）。
+// sessKey 非空时把粘性模型所在族提前，置顶前三免疫（见 reorderStickyFamily）。
 // strong=true（tools/json_schema 请求）时跳过运行时标记为不支持 tools 的渠道。
 func (r *Router) selectModel(req *ChatRequest, sessKey string, strong bool) []Candidate {
 	need := req.NeedTokens()
 	now := time.Now().UnixMilli()
+	// 族顺序先算：priorityList 自己要拿 r.mu 读锁，塞进下面持锁区里会死锁
+	prio := r.priorityList()
+
 	r.mu.RLock()
 	cfg := r.cfg
+	userTop := make([]string, 0, stickyImmunityTop)
+	for _, f := range cfg.ModelPriority {
+		if f == "" {
+			continue
+		}
+		userTop = append(userTop, f)
+		if len(userTop) >= stickyImmunityTop {
+			break
+		}
+	}
 	var all []Candidate
-	for ci := range cfg.Channels {
-		ch := &cfg.Channels[ci]
-		if !ch.Enabled {
+	for rank, fam := range prio {
+		// 3 档非对话族（嵌入/语音/重排/OCR）不进降级链：排进来只会让普通对话先撞一次 400。
+		// 显式点名要它们时走 directCandidates。
+		if familyTier(fam) == tierNonChat {
 			continue
 		}
-		// 强连贯请求（tools/json_schema）跳过不支持该参数的渠道：纯文本渠道
-		// 只会回 400，交给它就是浪费一次上游往返
-		if strong && r.noTools[ch.Name] {
+		for ci := range cfg.Channels {
+			ch := &cfg.Channels[ci]
+			if !ch.Enabled {
+				continue
+			}
+			// 强连贯请求（tools/json_schema）跳过不支持该参数的渠道：纯文本渠道
+			// 只会回 400，交给它就是浪费一次上游往返
+			if strong && r.noTools[ch.Name] {
+				continue
+			}
+			for mi, m := range ch.Models {
+				if familyOf(m) != fam {
+					continue
+				}
+				// 按模型看配额：配了 model_quotas 的渠道里，A 模型用完不代表 B 也不能用
+				if !r.anyKeyAvailable(ch, m, now) {
+					continue
+				}
+				st := r.stats.Models[ch.Name+":"+m]
+				if st != nil && st.CooldownUntil > now {
+					continue
+				}
+				cand := r.buildCandidate(ch, m, st, cfg)
+				// 这次请求装不下就直接跳过：丢给上游只会换回一个 400
+				if !cand.Fits(need) {
+					continue
+				}
+				cand.ChOrder = ci
+				cand.Family = fam
+				cand.FamilyRank = rank
+				cand.MOrder = mi
+				all = append(all, cand)
+			}
+		}
+	}
+	// 族级冷却快照：CoolFamily 可能正持写锁改它，拷一份再解锁
+	var cooled map[string]int64
+	for f, until := range r.familyCooldown {
+		if until <= now {
 			continue
 		}
-		for _, m := range ch.Models {
-			// 按模型看配额：配了 model_quotas 的渠道里，A 模型用完不代表 B 也不能用
-			if !r.anyKeyAvailable(ch, m, now) {
-				continue
-			}
-			st := r.stats.Models[ch.Name+":"+m]
-			if st != nil && st.CooldownUntil > now {
-				continue
-			}
-			cand := r.buildCandidate(ch, m, st, cfg)
-			// 这次请求装不下就直接跳过：丢给上游只会换回一个 400
-			if !cand.Fits(need) {
-				continue
-			}
-			cand.ChOrder = ci
-			all = append(all, cand)
+		if cooled == nil {
+			cooled = make(map[string]int64, len(r.familyCooldown))
 		}
+		cooled[f] = until
 	}
 	r.mu.RUnlock()
 
@@ -188,29 +245,32 @@ func (r *Router) selectModel(req *ChatRequest, sessKey string, strong bool) []Ca
 		return nil
 	}
 
-	sortCandidates(all)
-	// 粘性重排：粘性模型提到最前（冷却的候选在上面已被过滤，不会钉在坏模型上）
+	if reordered := splitCooledFamilies(all, cooled); reordered != nil {
+		all = reordered
+	}
+	// 粘性重排：命中族整块提前（族内仍按 L2/L3），置顶前三免疫
 	if sessKey != "" {
 		stickyTTLNow := stickyWeakTTL
 		if strong {
 			stickyTTLNow = stickyTTL
 		}
-		if skm := r.sticky.Lookup(sessKey, now, stickyTTLNow); skm != "" {
-			for i, c := range all {
-				if c.Key == skm {
-					if i > 0 {
-						out := make([]Candidate, 0, len(all))
-						out = append(out, c)
-						out = append(out, all[:i]...)
-						out = append(out, all[i+1:]...)
-						all = out
-					}
-					break
-				}
+		if stickyFam := r.sticky.Lookup(sessKey, now, stickyTTLNow); stickyFam != "" {
+			if reordered := reorderStickyFamily(all, stickyFam, userTop); reordered != nil {
+				all = reordered
 			}
 		}
 	}
 	return all
+}
+
+// indexOfModel 模型在渠道 Models 里的下标（L3 顺序）；找不到返回 0。
+func indexOfModel(models []string, model string) int {
+	for i, m := range models {
+		if m == model {
+			return i
+		}
+	}
+	return 0
 }
 
 // directCandidates 指定具体模型名时，跨渠道找所有提供该模型的渠道
@@ -245,9 +305,9 @@ func (r *Router) directCandidates(model string, req *ChatRequest) []Candidate {
 			continue
 		}
 		cand.ChOrder = ci
+		cand.MOrder = indexOfModel(ch.Models, model)
 		out = append(out, cand)
 	}
-	sortCandidates(out)
 	return out
 }
 
@@ -273,20 +333,180 @@ func (r *Router) buildCandidate(ch *Channel, model string, st *ModelStats, cfg *
 		}
 		load = st.ReqTotal
 	}
-	// 样本达门槛才算「已实测」：没达门槛的模型实测数据不参与排序
-	measured := st != nil && st.ReqTotal >= modelScoreMinSamples
-
 	return Candidate{
-		Channel:  ch,
-		Model:    model,
-		Key:      ch.Name + ":" + model,
-		TTFT:     ttft,
-		TPS:      tps,
-		ErrRate:  errRate,
-		Load:     load,
-		Limits:   ch.LimitsOf(model),
-		Measured: measured,
+		Channel:    ch,
+		Model:      model,
+		Key:        ch.Name + ":" + model,
+		TTFT:       ttft,
+		TPS:        tps,
+		ErrRate:    errRate,
+		Load:       load,
+		Limits:     ch.LimitsOf(model),
+		Family:     familyOf(model),
+		FamilyRank: -1, // 由调用方按族顺序填写；-1 表示没进过族排序
 	}
+}
+
+// stickyImmunityTop 置顶前三免疫（v1.5.0 §6.3）：命中族档位在这个数之内，粘性不重排——
+// 它本来就排在最前面，重排只是白搬一次。
+const stickyImmunityTop = 3
+
+// tierNonChat 3 档族（嵌入/语音/重排/OCR 等）：不进自动降级链。
+const tierNonChat = 3
+
+// priorityList 返回合并后的族顺序（L1）。
+// 用户配的 model_priority 优先，缺的按内置档位表补齐，最后是内置表里没有的未知族。
+// 结果按「配置指针 + 用户列表」缓存：热重载会换配置指针，用户改列表则字符串变。
+func (r *Router) priorityList() []string {
+	r.mu.RLock()
+	cfg := r.cfg
+	user := append([]string(nil), cfg.ModelPriority...)
+	available := make(map[string]int, 32)
+	for ci := range cfg.Channels {
+		ch := &cfg.Channels[ci]
+		if !ch.Enabled {
+			continue
+		}
+		seen := make(map[string]bool, len(ch.Models))
+		for _, m := range ch.Models {
+			fam := familyOf(m)
+			if seen[fam] {
+				continue // 同一渠道里同族多个模型只算一个渠道
+			}
+			seen[fam] = true
+			available[fam]++
+		}
+	}
+	r.mu.RUnlock()
+
+	key := strings.Join(user, "\x1f")
+	r.prioMu.Lock()
+	if r.prioCfg == cfg && r.prioUser == key {
+		cached := r.prioCache
+		r.prioMu.Unlock()
+		return cached
+	}
+	merged := mergePriorityList(user, available)
+	r.prioCfg = cfg
+	r.prioUser = key
+	r.prioCache = merged
+	r.prioMu.Unlock()
+	return merged
+}
+
+// splitCooledFamilies 把族级冷却中的族整块挪到候选末尾：只改顺序，一个候选都不删
+// （删了整族会消失，普通对话请求会直接 503）。
+// 没有冷却族时返回 nil，调用方保持原列表。
+func splitCooledFamilies(all []Candidate, cooled map[string]int64) []Candidate {
+	if len(cooled) == 0 {
+		return nil
+	}
+	hot := make([]Candidate, 0, len(all))
+	cold := make([]Candidate, 0, len(all))
+	for _, c := range all {
+		if _, ok := cooled[c.Family]; ok {
+			cold = append(cold, c)
+			continue
+		}
+		hot = append(hot, c)
+	}
+	// 全冷或全热：挪了也没区别，别白拼一次切片
+	if len(cold) == 0 || len(hot) == 0 {
+		return nil
+	}
+	return append(hot, cold...)
+}
+
+// reorderStickyFamily 粘性命中时把整个族块提到最前（族内仍按 L2/L3 顺序）。
+// 两条豁免：
+//   - 命中族档位已在置顶前三（stickyImmunityTop）：本来就在最前；
+//   - 用户 model_priority 前 stickyImmunityTop 项里有族出现在候选里：用户亲手置顶的
+//     是明确意图，不能被一次会话的粘性顶掉。
+//
+// 返回 nil 表示不改顺序。
+func reorderStickyFamily(all []Candidate, fam string, userTop []string) []Candidate {
+	if fam == "" || len(all) == 0 {
+		return nil
+	}
+	hit := -1
+	for _, c := range all {
+		if c.Family == fam {
+			hit = c.FamilyRank
+			break
+		}
+	}
+	if hit < 0 || hit < stickyImmunityTop {
+		return nil
+	}
+	if len(userTop) > 0 {
+		pinned := make(map[string]bool, len(userTop))
+		for _, f := range userTop {
+			pinned[f] = true
+		}
+		for _, c := range all {
+			if pinned[c.Family] {
+				return nil
+			}
+		}
+	}
+	out := make([]Candidate, 0, len(all))
+	for _, c := range all {
+		if c.Family == fam {
+			out = append(out, c)
+		}
+	}
+	for _, c := range all {
+		if c.Family != fam {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// CoolFamily 把某族整体冷却一段时间（同族候选全部 429 时由 proxy 调用）。
+// 取 max(old, until)：两个并发的 429 不该把冷却时间改短。
+func (r *Router) CoolFamily(fam string, d time.Duration) {
+	if fam == "" || d <= 0 {
+		return
+	}
+	until := time.Now().Add(d).UnixMilli()
+	r.mu.Lock()
+	if r.familyCooldown == nil {
+		r.familyCooldown = make(map[string]int64)
+	}
+	if old := r.familyCooldown[fam]; until > old {
+		r.familyCooldown[fam] = until
+	}
+	r.mu.Unlock()
+}
+
+// shiftRecent 把最近失败位图左移一位：bit0 永远是最新一次尝试。
+// 计数只增到 recentWindow 为止，窗口才不会被历史填满后虚高。
+func shiftRecent(st *ModelStats, failure bool) {
+	st.Recent <<= 1
+	if failure {
+		st.Recent |= 1
+	} else {
+		st.Recent &^= 1
+	}
+	st.Recent &= (1 << recentWindow) - 1
+	if st.RecentN < recentWindow {
+		st.RecentN++
+	}
+}
+
+// windowFails 最近窗口里的失败次数；窗口没填满返回 0（只看连续失败）。
+func windowFails(st *ModelStats) int {
+	if st.RecentN < recentWindow {
+		return 0
+	}
+	n := 0
+	for i := 0; i < recentWindow; i++ {
+		if st.Recent&(1<<uint(i)) != 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // MaxContext 当前可用候选里已知的最大窗口。用于「谁都装不下」时把差距说清楚：
@@ -377,28 +597,10 @@ func (r *Router) pickKey(ch *Channel, model string, now int64) (key, keyID strin
 	return k, id, true
 }
 
-// sortCandidates 服务商顺序最优先（列表里越靠上的越先用，额度用完/故障才降级到下一个）。
-// 同序内：已积累样本的模型先参与排序（冷启动门槛），之后错误率优先于速度与负载——
-// 又稳又慢的模型不该被快但常坏的压过去；错误率同档再按负载摊平，最后才看首 token。
-func sortCandidates(all []Candidate) {
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].ChOrder != all[j].ChOrder {
-			return all[i].ChOrder < all[j].ChOrder
-		}
-		if all[i].Measured != all[j].Measured {
-			return all[i].Measured // 已测的排前，样本不够的保持配置顺序垫后
-		}
-		if all[i].ErrRate != all[j].ErrRate {
-			return all[i].ErrRate < all[j].ErrRate
-		}
-		if all[i].Load != all[j].Load {
-			return all[i].Load < all[j].Load
-		}
-		return all[i].TTFT < all[j].TTFT
-	})
-}
-
-// reportSuccess 回填实测数据，重置连续失败与冷却
+// reportSuccess 回填实测数据，重置连续失败与冷却。
+//
+// 滑动窗口只左移不清空：一次成功不代表前面那些失败没发生过。50% 失败率的模型
+// 靠 Recent 才会进冷却，这正是 v1.5.0 要修的「每次请求白等一个超时」。
 func (r *Router) reportSuccess(modelKey string, stream bool, ttftMs, ttfbMs, tps float64, tokens int) {
 	const alpha = 0.2
 	r.mu.Lock()
@@ -422,7 +624,7 @@ func (r *Router) reportSuccess(modelKey string, stream bool, ttftMs, ttfbMs, tps
 	st.ConsecFails = 0
 	st.CooldownUntil = 0
 	st.LastUsedAt = time.Now().UnixMilli()
-
+	shiftRecent(st, false)
 	r.mu.Unlock()
 	r.dirty.Store(true)
 }
@@ -452,7 +654,12 @@ func (r *Router) countClient(ok bool) {
 	r.dirty.Store(true)
 }
 
-// reportFailure 连续失败 2 次开始冷却，之后指数退避，上限 5 分钟
+// reportFailure 记一次失败并判定是否冷却（v1.5.0 两条判据任一满足即冷却）：
+//   - 连续失败 ≥ 2 次：抄近路的坏模型；
+//   - 最近 10 次里失败 ≥ 5 次：50% 失败率的模型永远凑不出「连续 2 次」，
+//     不修的话每个请求都会先撞它一次超时才降级。
+//
+// 退避时长不变：30s 起翻倍，封顶 5min。
 func (r *Router) reportFailure(modelKey string) {
 	r.mu.Lock()
 	st := r.stats.Models[modelKey]
@@ -463,14 +670,15 @@ func (r *Router) reportFailure(modelKey string) {
 	st.ErrCount++
 	st.ReqTotal++
 	st.ConsecFails++
-	if st.ConsecFails >= 2 {
-		d := time.Duration(30*(1<<uint(min(st.ConsecFails-2, 4)))) * time.Second
+	st.LastUsedAt = time.Now().UnixMilli()
+	shiftRecent(st, true)
+	if st.ConsecFails >= 2 || windowFails(st) >= recentFailThreshold {
+		d := time.Duration(30*(1<<uint(min(max(st.ConsecFails-2, 0), 4)))) * time.Second
 		if d > 5*time.Minute {
 			d = 5 * time.Minute
 		}
 		st.CooldownUntil = time.Now().Add(d).UnixMilli()
 	}
-	st.LastUsedAt = time.Now().UnixMilli()
 	r.mu.Unlock()
 	r.dirty.Store(true)
 }

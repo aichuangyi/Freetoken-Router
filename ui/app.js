@@ -9,6 +9,10 @@ const state = {
   channels: [],
   selected: '',
   logTimer: null,
+  // v1.5.0 L1 模型族优先级：priority=priority_resolved 编辑副本，familyTiers=档位徽标数据源
+  priority: [],
+  priorityDirty: false,
+  familyTiers: {},
 };
 
 let lang = 'zh';
@@ -128,6 +132,23 @@ const I18N = {
   'discover.failed': '拉取失败：', 'discover.empty': '上游没返回任何模型',
   'discover.noBase': '先填 Base URL 再拉取', 'discover.nokey': '先填 API Key 再拉取',
   'discover.needSave': '保存失败，没敢继续拉取',
+    'priority.title': '模型优先级',
+    'priority.hint': '从上到下即调用顺序；同名模型跨服务商一起排。',
+    'priority.reset': '恢复默认',
+    'priority.moveUp': '上移（更优先）',
+    'priority.moveDown': '下移',
+    'priority.pin': '置顶',
+    'priority.tier0': '旗舰',
+    'priority.tier1': '主力',
+    'priority.tier2': '轻量',
+    'priority.tier3': '非对话',
+    'priority.tier9': '其他',
+    'priority.unknown': '未收录：可置顶，默认排最后',
+    'priority.noAuto': '{n} 个渠道 · 不参与自动路由',
+    'priority.providers': '{n} 个渠道',
+    'priority.stickyNote': '当前会话优先沿用上次的模型；已置顶前三的模型不受此影响。',
+    'priority.rawName': '原始名',
+    'priority.resetConfirm': '恢复默认会清空当前自定义顺序，确定？',
   },
   en: {
     'nav.console': 'Console', 'nav.models': 'Models', 'nav.chat': 'Chat', 'nav.logs': 'Logs', 'nav.settings': 'Settings',
@@ -240,6 +261,23 @@ const I18N = {
   'discover.failed': 'Fetch failed: ', 'discover.empty': 'Upstream returned no models',
   'discover.noBase': 'Fill in the Base URL first', 'discover.nokey': 'Fill in an API key first',
   'discover.needSave': 'Save failed, so the fetch was aborted',
+    'priority.title': 'Model priority',
+    'priority.hint': 'Top to bottom is the call order; the same model across providers is ranked together.',
+    'priority.reset': 'Reset to default',
+    'priority.moveUp': 'Move up (higher priority)',
+    'priority.moveDown': 'Move down',
+    'priority.pin': 'Pin to top',
+    'priority.tier0': 'Flagship',
+    'priority.tier1': 'Main',
+    'priority.tier2': 'Light',
+    'priority.tier3': 'Non-chat',
+    'priority.tier9': 'Other',
+    'priority.unknown': 'Not in the built-in list — pin it if you want it earlier.',
+    'priority.noAuto': '{n} providers · not auto-routed',
+    'priority.providers': '{n} providers',
+    'priority.stickyNote': 'This session reuses the previous model; models pinned in the top 3 are exempt.',
+    'priority.rawName': 'upstream name',
+    'priority.resetConfirm': 'Reset clears your custom order. Continue?',
   },
 };
 
@@ -346,7 +384,7 @@ function showPage(name) {
   if (name === 'console') loadStatus();
   if (name === 'logs') loadLogs();
   if (name === 'settings') { if (!state.config) loadConfig(); loadUpdate(); }
-  if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); }
+  if (name === 'models') { if (!state.config) loadConfig(); loadStatus(); renderPriorityList(); }
 }
 
 /* ---------------- 更新 ---------------- */
@@ -441,6 +479,8 @@ async function loadStatus() {
     const s = await api('/api/status');
     state.status = s;
     renderStatus(s);
+    // v1.5.0：模型页展开行的原始模型名依赖 status.models 解析族；status 到达后补渲
+    if (!$('page-models').classList.contains('hidden')) renderPriorityList();
   } catch (e) {
     // 远程访问且没填界面令牌时会 401：给出提示，引导去设置页填写
     if (String(e.message || '').indexOf('invalid api key') >= 0 && $('uiErr')) {
@@ -556,6 +596,132 @@ function moveProvider(name, dir) {
   persistProviders(null).then(() => renderProviders(state.channels));
 }
 
+/* ---------------- v1.5.0 模型族优先级（L1/L2，§8） ---------------- */
+
+// 首次编辑时把服务端解析结果全量复制为编辑副本；未编辑前 state.priority 就是
+// priority_resolved，直接改会丢掉「未保存」语义（§8.3）
+function ensurePriorityCopy() {
+  if (!state.priorityDirty) {
+    state.priority = (state.priority || []).slice();
+    state.priorityDirty = true;
+  }
+}
+
+// knownFamilies：当前配置里真实存在的族集合（§7.3 提交前裁剪）。
+// priority_resolved 就是服务端按启用渠道解析出的实存族集合——前端不再复制
+// 内置族表，避免两处漂移；探测不到该字段时退化为不过滤（诚实：宁可多交不可丢）。
+function knownFamilies() {
+  return new Set(state.priority || []);
+}
+
+// 族 → 模型名：读 /api/status 的 models[].family（后端归一化结果），
+// 前端不自己实现归一化；状态还没加载时退化为模型名本身。
+function familyOf(model) {
+  const s = (state.status && state.status.models) || [];
+  const hit = s.find((x) => x.name === model);
+  return hit ? hit.family : model;
+}
+
+// 档位徽标：family_tiers 由 GET /api/config 附加（§7.3），探测不到就不显示
+function tierBadge(fam) {
+  const tier = state.familyTiers ? state.familyTiers[fam] : undefined;
+  if (tier === undefined) return '';
+  const map = { 0: 'priority.tier0', 1: 'priority.tier1', 2: 'priority.tier2', 3: 'priority.tier3', 9: 'priority.tier9' };
+  const label = map[tier] ? t(map[tier]) : t('priority.tier9');
+  const extra = tier === 3 ? ` · ${t('priority.noAuto', { n: familyProviderCount(fam) })}` : '';
+  return `<span class="badge tier tier-${tier}">${esc(label)}${extra}</span>`;
+}
+
+// 该族在各启用渠道中的原始模型（按渠道顺序）；括号里显示与族 ID 不同的原始名（§8.2）
+function familyRawModels(fam) {
+  const out = [];
+  state.channels.forEach((c) => {
+    if (!c.enabled) return;
+    (c.models || []).forEach((m) => {
+      if (familyOf(m) === fam) out.push({ provider: c.name, model: m });
+    });
+  });
+  return out;
+}
+
+function familyProviderCount(fam) {
+  const seen = new Set();
+  familyRawModels(fam).forEach((x) => seen.add(x.provider));
+  return seen.size;
+}
+
+let prioExpanded = ''; // 当前展开行的族；'' = 全收起
+
+function renderPriorityList() {
+  const box = $('priorityList');
+  if (!box) return;
+  const list = state.priority || [];
+  if (!list.length) {
+    box.innerHTML = `<div class="channel">${t('providers.empty')}</div>`;
+    return;
+  }
+  box.innerHTML = list.map((fam, i) => {
+    const expanded = prioExpanded === fam;
+    const items = familyRawModels(fam);
+    const detail = expanded ? `<div class="pp-detail">${items.length
+      ? items.map((x) => `<div class="pp-item">${esc(x.provider)} <span class="pp-raw" title="${t('priority.rawName')}">${x.model === fam ? '' : esc('(' + x.model + ')')}</span></div>`).join('<div class="pp-sep">→</div>')
+      : `<div class="pp-item">${esc(t('priority.unknown'))}</div>`}</div>` : '';
+    return `<div class="pp-row${expanded ? ' open' : ''}" data-family="${esc(fam)}">
+      <span class="pp-rank">${i + 1}</span>
+      <span class="pp-name mono">${esc(fam)}</span>
+      ${tierBadge(fam)}
+      <span class="pp-count">${t('priority.providers', { n: familyProviderCount(fam) })}</span>
+      <span class="pp-move">
+        <button type="button" class="pp-up${i === 0 ? ' dis' : ''}" title="${t('priority.moveUp')}" aria-label="${t('priority.moveUp')}">▲</button>
+        <button type="button" class="pp-down${i === list.length - 1 ? ' dis' : ''}" title="${t('priority.moveDown')}" aria-label="${t('priority.moveDown')}">▼</button>
+        <button type="button" class="pp-pin" title="${t('priority.pin')}" aria-label="${t('priority.pin')}">⤒</button>
+      </span>
+    </div>${detail}`;
+  }).join('');
+  box.querySelectorAll('.pp-row').forEach((el) => {
+    el.addEventListener('click', () => {
+      prioExpanded = prioExpanded === el.dataset.family ? '' : el.dataset.family;
+      renderPriorityList();
+    });
+    el.querySelectorAll('.pp-up,.pp-down,.pp-pin').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const i = state.priority.indexOf(el.dataset.family);
+        if (i < 0) return;
+        if (btn.classList.contains('pp-up')) moveFamily(i, -1);
+        else if (btn.classList.contains('pp-pin')) moveFamily(i, 'pin');
+        else moveFamily(i, 1);
+      });
+    });
+  });
+}
+
+// L1 族顺序：dir = -1 上移 / +1 下移 / 'pin' 置顶（§8.3）
+function moveFamily(i, dir) {
+  ensurePriorityCopy();
+  const arr = state.priority;
+  if (dir === 'pin') {
+    const f = arr.splice(i, 1)[0];
+    arr.unshift(f);
+  } else {
+    const j = i + dir;
+    if (j < 0 || j >= arr.length) return;
+    const f = arr.splice(i, 1)[0];
+    arr.splice(j, 0, f);
+  }
+  renderPriorityList();
+}
+
+// L3 渠道内模型顺序（§8.5）：只改该渠道的 models 数组，不影响 L1 族顺序；
+// 保存沿用 configPayload 的 models，服务端不排序、不去重。
+function moveModel(ch, idx, dir) {
+  const arr = ch.models;
+  const j = idx + dir;
+  if (j < 0 || j >= arr.length) return;
+  [arr[idx], arr[j]] = [arr[j], arr[idx]];
+  pvDirty = true; // 复用详情页脏标记
+  renderProviderDetail();
+}
 function renderProviders(channels) {
 
   const list = $('providerList');
@@ -634,7 +800,7 @@ function renderProviderDetail() {
   state.selected = ch.name;
   const models = (ch.models || []).slice();
   const stats = (state.status && state.status.models) || [];
-  const rows = models.map((m) => {
+  const rows = models.map((m, si) => {
     const s = stats.find((x) => x.name === m) || {};
     const errs = s.errs || 0;
     let st = `<span class="badge on">${t('badge.normal')}</span>`;
@@ -646,6 +812,10 @@ function renderProviderDetail() {
       <td class="mono">${esc(m)}</td>
       <td>${s.reqs || 0}</td>
       <td>${st}</td>
+      <td class="pv-moves">
+        <button type="button" class="small pv-mup${si === 0 ? ' dis' : ''}" data-idx="${si}" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
+        <button type="button" class="small pv-mdown${si === models.length - 1 ? ' dis' : ''}" data-idx="${si}" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>
+      </td>
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
     </tr>`;
   }).join('');
@@ -678,7 +848,7 @@ function renderProviderDetail() {
       <button class="small pv-fetch">${t('discover.fetch')}</button>
     </div>
     ${models.length
-      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th></tr>${rows}</table>`
+      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th><th></th></tr>${rows}</table>`
       : `<div class="channel">${t('providers.noModels')}</div>`}
 
     <div class="row pv-foot">
@@ -728,6 +898,10 @@ function renderProviderDetail() {
   });
   box.querySelectorAll('.pv-mdel').forEach((b) => {
     b.addEventListener('click', () => removeModelFromProvider(ch, b.dataset.model));
+  });
+  // L3 渠道内模型 ▲▼（§8.5）：只改该渠道 models 数组，不影响 L1 族顺序
+  box.querySelectorAll('.pv-mup,.pv-mdown').forEach((b) => {
+    b.addEventListener('click', () => moveModel(ch, parseInt(b.dataset.idx, 10), b.classList.contains('pv-mup') ? -1 : 1));
   });
   box.querySelector('.pv-save').addEventListener('click', async () => {
     const msg = box.querySelector('.pv-msg');
@@ -1140,6 +1314,12 @@ async function loadConfig() {
   // 这份配置就是「最近一次落盘」的快照：未保存离开时用它回滚；初始加载也视为已保存
    lastSavedChannels = JSON.parse(JSON.stringify(state.channels));
    pvDirty = false;
+  // v1.5.0：优先级面板数据（§7.3）。每次刷新都重置编辑态——优先级编辑必须先保存，
+  // 与 pvDirty 同类取舍：loadConfig 在保存成功后被调用，行为可预期。
+  state.priority = Array.isArray(cfg.priority_resolved) ? cfg.priority_resolved.slice() : [];
+  state.familyTiers = (cfg.family_tiers && typeof cfg.family_tiers === 'object') ? cfg.family_tiers : {};
+  state.priorityDirty = false;
+  renderPriorityList();
   if (cfg.language) applyLanguage(cfg.language);
   if (cfg.theme) applyTheme(cfg.theme);
 }
@@ -1170,6 +1350,8 @@ function configPayload() {
       // 空覆盖项不提交：omitempty 只在为空 map 时省掉，留着「四项全 0」的条目没意义
       model_quotas: Object.assign({}, c.model_quotas || {}),
       model_limits: Object.assign({}, c.model_limits || {}),
+      // v1.5.0 L1：只有编辑过才提交；undefined = 不覆盖（保留服务端默认顺序）
+      model_priority: state.priorityDirty ? (state.priority || []).filter((f) => knownFamilies().has(f)) : undefined,
     })),
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
     probe: (state.config && state.config.probe) || undefined,
@@ -1318,6 +1500,22 @@ $('providerModal').addEventListener('click', (e) => {
   if (e.target.id === 'providerModal') closeAddProvider();
 });
 $('cfgSave').addEventListener('click', saveConfig);
+
+// 恢复默认（§8.3）：二次确认后提交空数组；失败在面板内如实显示，不假装成功
+$('ppReset').addEventListener('click', async () => {
+  if (!window.confirm(t('priority.resetConfirm'))) return;
+  const msgEl = document.querySelector('#priorityPanel .pp-msg');
+  if (msgEl) msgEl.innerHTML = '';
+  state.priority = [];
+  state.priorityDirty = true;
+  try {
+    await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
+    await loadConfig();
+    await loadStatus();
+  } catch (e) {
+    if (msgEl) msgEl.innerHTML = `<span class="badge err">${esc(t('settings.saveFailed') + String(e.message || ''))}</span>`;
+  }
+});
 
 $('upCheck').addEventListener('click', () => loadUpdate(true));
 $('upNow').addEventListener('click', async () => {

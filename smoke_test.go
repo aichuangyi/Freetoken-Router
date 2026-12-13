@@ -99,15 +99,16 @@ func smokeRun(t *testing.T, cfg *Config, model, prompt string, stream bool) (int
 	return postChat(t, ts, smokeBody(model, prompt, stream))
 }
 
-// TestSmokeOrder 入口模型按服务商顺序选择：列表里第一个模型先被调用。
+// TestSmokeOrder 入口模型按族顺序选择（v1.5.0 §6）：strong-m / fast-m 都是未收录族，
+// 按 §6.1 规则 3 字典序追加，fast-m 排在 strong-m 之前。
 func TestSmokeOrder(t *testing.T) {
 	up := mockUpstream(t)
 	code, body := smokeRun(t, smokeConfig(up.URL, ""), "freetoken-auto", smokeComplexPrompt, false)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
-	if !strings.Contains(body, `"model":"strong-m"`) {
-		t.Fatalf("期望由 strong-m（列表第一个模型）服务，实际 %s", body)
+	if !strings.Contains(body, `"model":"fast-m"`) {
+		t.Fatalf("期望由 fast-m（未收录族字典序第一）服务，实际 %s", body)
 	}
 }
 
@@ -146,7 +147,7 @@ func TestSmokeFailover(t *testing.T) {
 	if strings.Contains(body, "dead-m") {
 		t.Fatalf("不应由死渠道服务: %s", body)
 	}
-	if !strings.Contains(body, `"model":"strong-m"`) {
-		t.Fatalf("期望转移到 strong-m，实际 %s", body)
+	if !strings.Contains(body, `"model":"fast-m"`) {
+		t.Fatalf("期望转移到 fast-m（up 渠道首个候选），实际 %s", body)
 	}
 }

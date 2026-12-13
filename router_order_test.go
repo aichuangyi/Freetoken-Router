@@ -1,78 +1,120 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
-// 服务商顺序即调用顺序：排第一的服务商也必须先试它；冷却/额度用尽才降级
-func TestSelectModelProviderOrderBeatsCapability(t *testing.T) {
+// v1.5.0 L1：模型族优先级压过一切实测数据——0 档族永远先于 2 档族，
+// 哪怕前者错误率 50%、首 token 慢 5 倍。实测数据只用于冷却与界面展示，不再重排候选。
+func TestSelectModelFamilyOrderBeatsStats(t *testing.T) {
 	cfg := &Config{
 		Channels: []Channel{
-			{Name: "first", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"m1"}, Enabled: true},
-			{Name: "second", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"m2"}, Enabled: true},
-		},
-	}
-
-	// 场景一：都没冷却——列表第一的服务商必须先试它
-	stats := &StatsFile{Keys: map[string]*KeyStats{}}
-	r := NewRouter(cfg, stats, "")
-	t.Cleanup(r.Close)
-
-	cands := r.selectModel(&ChatRequest{}, "", false)
-	if len(cands) != 2 || cands[0].Key != "first:m1" {
-		t.Fatalf("candidates = %+v, want first:m1 first", cands)
-	}
-
-	// 场景二：第一个服务商进入冷却——自动降级到第二个
-	stats = &StatsFile{
-		Keys: map[string]*KeyStats{},
-		Models: map[string]*ModelStats{
-			"first:m1": {CooldownUntil: 1 << 62},
-		},
-	}
-	r2 := NewRouter(cfg, stats, "")
-	t.Cleanup(r2.Close)
-
-	cands = r2.selectModel(&ChatRequest{}, "", false)
-	if len(cands) != 1 || cands[0].Key != "second:m2" {
-		t.Fatalf("candidates = %+v, want only second:m2 after cooldown", cands)
-	}
-}
-
-// 方案二：冷启动门槛 + 错误率排在速度前面。
-// 排序链：服务商顺序 → 已积累样本 → 错误率 → 负载 → 首 token。
-func TestSelectModelColdStartAndErrRateFirst(t *testing.T) {
-	cfg := &Config{
-		Channels: []Channel{
-			{Name: "a", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"a1", "a2"}, Enabled: true},
-			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"b1", "b2"}, Enabled: true},
-			{Name: "c", BaseURL: "http://z", APIKeys: []string{"k3"}, Models: []string{"c1", "c2"}, Enabled: true},
+			{Name: "slow", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"DeepSeek-V4.1"}, Enabled: true},
+			{Name: "fast", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"qwen3-turbo"}, Enabled: true},
 		},
 	}
 	stats := &StatsFile{
 		Keys: map[string]*KeyStats{},
 		Models: map[string]*ModelStats{
-			// a2 样本不足（4 < 门槛 5）：数据再好看也不参与排序，与 a 一起按配置顺序垫后
-			"a:a2": {ReqTotal: 4, ErrCount: 0, StreamTTFT: 100},
-			// b1 快但一半失败：错误率优先于速度，排 b2 后面
-			"b:b1": {ReqTotal: 10, ErrCount: 5, StreamTTFT: 100},
-			// b2 慢但全成功：错误率优先于速度，排 b1 前面
-			"b:b2": {ReqTotal: 10, ErrCount: 0, StreamTTFT: 500},
-			// c2 样本刚好够（5）：已实测优先，哪怕首 token 慢得多也排冷启动的 c1 前面
-			"c:c2": {ReqTotal: 5, ErrCount: 0, StreamTTFT: 999},
-			// c1 冷启动：TTFT 再好看也不参与排序
-			"c:c1": {ReqTotal: 0, StreamTTFT: 100},
+			// 0 档族数据再差也不降级：错误率 50%、首 token 慢 5 倍
+			"slow:DeepSeek-V4.1": {ReqTotal: 10, ErrCount: 5, StreamTTFT: 999},
+			// 2 档族数据再好也只排在 0 档后面
+			"fast:qwen3-turbo": {ReqTotal: 10, ErrCount: 0, StreamTTFT: 100},
 		},
 	}
 	r := NewRouter(cfg, stats, "")
 	t.Cleanup(r.Close)
 
 	cands := r.selectModel(&ChatRequest{}, "", false)
-	want := []string{"a:a1", "a:a2", "b:b2", "b:b1", "c:c2", "c:c1"}
+	want := []string{"slow:DeepSeek-V4.1", "fast:qwen3-turbo"}
 	if len(cands) != len(want) {
 		t.Fatalf("candidates = %d, want %d: %+v", len(cands), len(want), cands)
 	}
 	for i, k := range want {
 		if cands[i].Key != k {
-			t.Fatalf("candidates[%d] = %s, want %s（顺序：%v）", i, cands[i].Key, k, cands)
+			t.Fatalf("candidates[%d] = %s, want %s（实测数据不得重排：%v）", i, cands[i].Key, k, cands)
 		}
+	}
+}
+
+// 同族跨渠道：L2 是服务商配置顺序（渠道数组下标），与实测数据无关；
+// L3 是渠道内模型顺序（Models 数组下标）——▲▼ 改的就是它。
+func TestSelectModelSameFamilyKeepsProviderAndModelOrder(t *testing.T) {
+	cfg := &Config{
+		Channels: []Channel{
+			{Name: "a", BaseURL: "http://x", APIKeys: []string{"k1"},
+				Models: []string{"DeepSeek-V4.1", "deepseek-4.1-chat"}, Enabled: true},
+			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"},
+				Models: []string{"deepseek-4.1-chat", "DeepSeek-V4.1"}, Enabled: true},
+		},
+	}
+	stats := &StatsFile{
+		Keys: map[string]*KeyStats{},
+		Models: map[string]*ModelStats{
+			// b 渠道数据全面更好，旧契约会把它排到最前；新契约里 L2/L3 不看数据
+			"b:deepseek-4.1-chat": {ReqTotal: 10, ErrCount: 0, StreamTTFT: 100},
+			"b:DeepSeek-V4.1":     {ReqTotal: 10, ErrCount: 0, StreamTTFT: 100},
+			"a:DeepSeek-V4.1":     {ReqTotal: 10, ErrCount: 5, StreamTTFT: 999},
+			"a:deepseek-4.1-chat": {ReqTotal: 10, ErrCount: 5, StreamTTFT: 999},
+		},
+	}
+	r := NewRouter(cfg, stats, "")
+	t.Cleanup(r.Close)
+
+	cands := r.selectModel(&ChatRequest{}, "", false)
+	// 族 deepseek-4.1 → 渠道 a 在前 → 渠道内按 Models 数组序；b 同理跟在后面
+	want := []string{"a:DeepSeek-V4.1", "a:deepseek-4.1-chat", "b:deepseek-4.1-chat", "b:DeepSeek-V4.1"}
+	if len(cands) != len(want) {
+		t.Fatalf("candidates = %d, want %d: %+v", len(cands), len(want), cands)
+	}
+	for i, k := range want {
+		if cands[i].Key != k {
+			t.Fatalf("candidates[%d] = %s, want %s（%v）", i, cands[i].Key, k, cands)
+		}
+	}
+}
+
+// 族级冷却只挪顺序不删候选：整族挪到末尾，普通对话仍能兜底，不会被削成 503。
+func TestSelectModelFamilyCooldownMovesToEnd(t *testing.T) {
+	cfg := &Config{
+		Channels: []Channel{
+			{Name: "a", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"DeepSeek-V4.1"}, Enabled: true},
+			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"qwen3-turbo"}, Enabled: true},
+		},
+	}
+	stats := &StatsFile{Keys: map[string]*KeyStats{}, Models: map[string]*ModelStats{}}
+	r := NewRouter(cfg, stats, "")
+	t.Cleanup(r.Close)
+
+	r.CoolFamily("deepseek-4.1", 10*time.Minute)
+
+	cands := r.selectModel(&ChatRequest{}, "", false)
+	if len(cands) != 2 {
+		t.Fatalf("族级冷却不得删候选，得到 %d 个：%+v", len(cands), cands)
+	}
+	if cands[0].Key != "b:qwen3-turbo" {
+		t.Fatalf("冷却族应挪到末尾，首个 = %q", cands[0].Key)
+	}
+	if cands[1].Key != "a:DeepSeek-V4.1" {
+		t.Fatalf("冷却族仍在候选里，尾部 = %q", cands[1].Key)
+	}
+}
+
+// 未收录族（无档位）按渠道数降序、同数字典序兜底：顺序稳定，界面刷新不跳行。
+func TestSelectModelUnknownFamilyTieBreak(t *testing.T) {
+	cfg := &Config{
+		Channels: []Channel{
+			{Name: "a", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"m1"}, Enabled: true},
+			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"m2"}, Enabled: true},
+		},
+	}
+	stats := &StatsFile{Keys: map[string]*KeyStats{}, Models: map[string]*ModelStats{}}
+	r := NewRouter(cfg, stats, "")
+	t.Cleanup(r.Close)
+
+	cands := r.selectModel(&ChatRequest{}, "", false)
+	if len(cands) != 2 || cands[0].Key != "a:m1" || cands[1].Key != "b:m2" {
+		t.Fatalf("未知族同渠道数应按字典序：%+v", cands)
 	}
 }

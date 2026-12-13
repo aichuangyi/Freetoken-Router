@@ -24,10 +24,40 @@ const (
 	keyCoolBase           = 30 * time.Second // 429 key 冷却基准，对齐免费层分钟窗口
 	keyCoolMax            = 60 * time.Second // 有 Retry-After 时冷却取 min(RetryAfter, 60s)
 	maxCallsPerCandidate  = 5                // 单候选上游调用硬上限（退避 2 + 5xx 重试 1 + 余量）
-	maxCandidates         = 3                // 一次请求最多尝试的候选数（对齐 v1.2.x 语义）
+	maxCandidates         = 4                // 一次请求最多尝试的候选数（跨渠道同族会占两个名额）
+	maxPerFamily          = 2                // 同族最多试 2 个渠道：族优先不等于押宝单个模型
 	failoverBudget        = 45 * time.Second // 候选遍历整体截止：超时不再切换，直接回最后一个错误
 	modelNotFoundCooldown = 10 * time.Minute // 404：channel:model 拉黑时长（渠道没这个模型，不是模型坏了）
+	familyCoolDuration    = 2 * time.Minute  // 族级冷却：整族候选全 429 时把该族排到最后 2 分钟
 )
+
+// familyStat 一次请求内的族级尝试统计（v1.5.0 族级冷却用）
+type familyStat struct {
+	total  int // 候选列表里该族共有几个候选
+	tried  int // 实际尝试了几个（受 maxPerFamily 限制）
+	got429 int // 其中几个回了 429
+}
+
+// coolExhaustedFamilies 请求结束时判定「整族被限流」并冷却该族 2 分钟。
+// 判据（§6.4）：该族试过的候选全是 429，且已经试到预算允许的上限
+// （min(该族候选数, maxPerFamily)）——只试了 1 个就说整族不行是冤枉。
+// 只冷却不删候选：删了整族会让客户端拿到 503。
+func (s *Server) coolExhaustedFamilies(stats map[string]*familyStat) {
+	for fam, st := range stats {
+		if fam == "" || st.tried == 0 || st.got429 < st.tried {
+			continue
+		}
+		want := st.total
+		if want > maxPerFamily {
+			want = maxPerFamily
+		}
+		if st.tried < want {
+			continue
+		}
+		s.router.CoolFamily(fam, familyCoolDuration)
+		log.Printf("[route] 族 %s 的 %d 个候选全部 429，整族冷却 %s", fam, st.tried, familyCoolDuration)
+	}
+}
 
 const maxBodyBytes = 32 << 20
 
@@ -161,11 +191,35 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 	// 候选遍历总预算：最多 maxCandidates 个候选、整体 failoverBudget。删掉 maxAttempts=3 后
 	// 这是唯一兜底——否则 8 家全 429 的强连贯请求会串行睡满约 32s，客户端 60s 超时被打穿。
 	failoverDeadline := time.Now().Add(failoverBudget)
+	// 族级统计（v1.5.0 §6.4）：请求结束时据此判断「整族被限流」，只冷却整族、不删候选。
+	famStats := make(map[string]*familyStat, 4)
+	for _, c := range cands {
+		fs := famStats[c.Family]
+		if fs == nil {
+			fs = &familyStat{}
+			famStats[c.Family] = fs
+		}
+		fs.total++
+	}
+	defer s.coolExhaustedFamilies(famStats)
+	attempts := 0
 
-	for i, cand := range cands {
-		if i >= maxCandidates {
+	for _, cand := range cands {
+		// 候选层也要看剩余预算：否则剩余候选会各自空转一轮才返回 lastErr
+		if attempts >= maxCandidates || !time.Now().Before(failoverDeadline) {
 			break
 		}
+		// 同族预算：同族最多试 maxPerFamily 个渠道，名额留给别的模型族
+		fs := famStats[cand.Family]
+		if fs == nil {
+			fs = &familyStat{total: 1}
+			famStats[cand.Family] = fs
+		}
+		if fs.tried >= maxPerFamily {
+			continue
+		}
+		fs.tried++
+		attempts++
 		// 每个服务商只有一把 key：这层循环只为处理 ${ENV} 占位符没配好的情况（视为失效后自然退出）
 		// 429 退避与 5xx 重试各自独立计数，不与候选切换共用预算：否则退避会把切换机会挤掉。
 		backoffTries := 0
@@ -222,6 +276,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 				break
 			}
 			if status == http.StatusTooManyRequests {
+				fs.got429++
 				// 429 是暂时性限流（key 级），不是模型坏了：不记模型失败，
 				// 否则一次 429 就把模型打进 30s+ 冷却，「切走反而更糟」。
 				ra := retryAfterSeconds(resp)
@@ -356,7 +411,7 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 					if strong {
 						ttl = stickyTTL
 					}
-					s.router.sticky.RememberWithTTL(sessKey, cand.Key, time.Now().UnixMilli(), ttl)
+					s.router.sticky.RememberWithTTL(sessKey, cand.Family, time.Now().UnixMilli(), ttl)
 				} else {
 					s.router.sticky.Forget(sessKey)
 				}

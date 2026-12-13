@@ -23,6 +23,8 @@ import (
 //   - 条目滑动 TTL：强连贯（tools/json_schema）30min、纯文本 5min，空闲超时视为会话结束；
 //   - LRU 256 条封顶，超出淘汰最久未用的；
 //   - LAN 模式下指纹带来源地址前缀，避免不同客户端共用指纹串台。
+//   - v1.5.0 起粘的是「模型族」而不是具体 channel:model：同族换渠道
+//     不会断掉语义，而且不会因为配置里删了某个型号就失效。
 
 const (
 	stickyMaxEntries = 256
@@ -32,7 +34,7 @@ const (
 
 // stickyEntry 一个会话的粘性记录
 type stickyEntry struct {
-	modelKey  string // 选中的 channel:model
+	family    string // 选中的模型族（v1.5.0）
 	expiresAt int64  // 滑动过期时间（毫秒）
 }
 
@@ -69,7 +71,7 @@ func sessionKey(req *ChatRequest, lanPrefix string) string {
 	return lanPrefix + hex.EncodeToString(h[:16])
 }
 
-// Lookup 查粘性模型；条目不存在/已过期返回空串（顺带清理过期项）。
+// Lookup 查粘性模型族；条目不存在/已过期返回空串（顺带清理过期项）。
 // ttl：命中时续期用的 TTL（强连贯 30min、弱连贯 5min），与写入时保持一致。
 func (s *StickyStore) Lookup(key string, now int64, ttl time.Duration) string {
 	if key == "" {
@@ -86,17 +88,17 @@ func (s *StickyStore) Lookup(key string, now int64, ttl time.Duration) string {
 		return ""
 	}
 	s.touchLocked(key, now, ttl)
-	return e.modelKey
+	return e.family
 }
 
 // Remember 记录（或刷新）粘性：强连贯（tools/json_schema）用 30min TTL
-func (s *StickyStore) Remember(key, modelKey string, now int64) {
-	s.RememberWithTTL(key, modelKey, now, stickyTTL)
+func (s *StickyStore) Remember(key, family string, now int64) {
+	s.RememberWithTTL(key, family, now, stickyTTL)
 }
 
 // RememberWithTTL 按指定 TTL 记录（或刷新）粘性；纯文本弱连贯用 stickyWeakTTL
-func (s *StickyStore) RememberWithTTL(key, modelKey string, now int64, ttl time.Duration) {
-	if key == "" || modelKey == "" {
+func (s *StickyStore) RememberWithTTL(key, family string, now int64, ttl time.Duration) {
+	if key == "" || family == "" {
 		return
 	}
 	s.mu.Lock()
@@ -110,7 +112,7 @@ func (s *StickyStore) RememberWithTTL(key, modelKey string, now int64, ttl time.
 		s.entries[key] = e
 		s.order = append(s.order, key)
 	}
-	e.modelKey = modelKey
+	e.family = family
 	e.expiresAt = now + ttl.Milliseconds()
 }
 

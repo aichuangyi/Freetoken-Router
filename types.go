@@ -9,17 +9,21 @@ import (
 // ---------- 配置 ----------
 
 type Config struct {
-	Listen      string       `json:"listen,omitempty"`       // 监听地址，默认 127.0.0.1
-	Port        int          `json:"port"`                   // 端口，默认 34567
-	AuthToken   string       `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
-	AdminToken  string       `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
-	OpenBrowser *bool        `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
-	AutoUpdate  *bool        `json:"auto_update,omitempty"`  // 可选：启动时自动检查并更新（默认 true）
-	AutoStart   *bool        `json:"auto_start,omitempty"`   // 可选：随 Windows 开机启动（默认 true）
-	Language    string       `json:"language,omitempty"`     // zh / en
-	Theme       string       `json:"theme,omitempty"`        // dark / light
-	Channels    []Channel    `json:"channels"`
-	Probe       *ProbeConfig `json:"probe,omitempty"` // 可选：启动体检探针
+	Listen      string `json:"listen,omitempty"`       // 监听地址，默认 127.0.0.1
+	Port        int    `json:"port"`                   // 端口，默认 34567
+	AuthToken   string `json:"auth_token,omitempty"`   // 可选：客户端需携带 Bearer <token>
+	AdminToken  string `json:"admin_token,omitempty"`  // 可选：管理接口(/api/*)专用口令，未设置时回落到 auth_token
+	OpenBrowser *bool  `json:"open_browser,omitempty"` // 可选：启动后自动打开界面窗口
+	AutoUpdate  *bool  `json:"auto_update,omitempty"`  // 可选：启动时自动检查并更新（默认 true）
+	AutoStart   *bool  `json:"auto_start,omitempty"`   // 可选：随 Windows 开机启动（默认 true）
+	Language    string `json:"language,omitempty"`     // zh / en
+	Theme       string `json:"theme,omitempty"`        // dark / light
+	// ModelPriority 用户自定义的「模型族」顺序（v1.5.0）：从上到下即调用顺序，
+	// 同名模型跨服务商一起排（L1）；空 = 用内置能力档位表。
+	// 保存语义是三态：键缺失 = 保留旧值，null/[] = 恢复默认，有值 = 整体覆盖。
+	ModelPriority []string     `json:"model_priority,omitempty"`
+	Channels      []Channel    `json:"channels"`
+	Probe         *ProbeConfig `json:"probe,omitempty"` // 可选：启动体检探针
 }
 
 func (c *Config) Address() string {
@@ -167,6 +171,10 @@ type ModelStats struct {
 	CooldownUntil int64   `json:"cooldown_until"`
 	LastUsedAt    int64   `json:"last_used_at"`
 	TokenTotal    int64   `json:"token_total"`
+	// Recent / RecentN 最近失败位图（v1.5.0 滑动窗口冷却）：bit0 是最近一次，往高位是更早的。
+	// 只靠「连续失败 2 次」会漏掉 50% 失败率但从不连挂的模型——每个请求都先撞它一次超时。
+	Recent  uint16 `json:"recent,omitempty"`
+	RecentN uint8  `json:"recent_n,omitempty"` // 已填的窗口位数，封顶 recentWindow
 }
 
 // KeyStats 单把 key 的配额与健康状态

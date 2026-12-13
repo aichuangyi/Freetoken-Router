@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed all:ui
@@ -109,15 +111,17 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		TTFT     float64   `json:"ttft"`
 	}
 	type modelView struct {
-		Name     string  `json:"name"`
-		TTFT     float64 `json:"ttft"`
-		TTFB     float64 `json:"ttfb"`
-		TPS      float64 `json:"tps"`
-		Reqs     int64   `json:"reqs"`
-		Errs     int64   `json:"errs"`
-		Consec   int     `json:"consec"`
-		Cooldown bool    `json:"cooldown"`
-		Cold     bool    `json:"cold"` // 样本不足：实测数据还没参与排序，界面如实标注「数据积累中」
+		Name      string   `json:"name"`
+		TTFT      float64  `json:"ttft"`
+		TTFB      float64  `json:"ttfb"`
+		TPS       float64  `json:"tps"`
+		Reqs      int64    `json:"reqs"`
+		Errs      int64    `json:"errs"`
+		Consec    int      `json:"consec"`
+		Cooldown  bool     `json:"cooldown"`
+		Cold      bool     `json:"cold"`      // 样本不足：实测数据还没参与排序，界面如实标注「数据积累中」
+		Family    string   `json:"family"`    // 模型族 ID（v1.5.0 L1）
+		Providers []string `json:"providers"` // 提供该模型名的启用渠道名，按渠道顺序（§9）
 	}
 
 	now := time.Now().UnixMilli()
@@ -227,9 +231,21 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 		nameSet[name] = true
 	}
 
+	// 每个模型名出现在哪些「启用」渠道里（§8.2 展开行显示渠道与原始模型名，按渠道顺序）
+	nameProviders := map[string][]string{}
+	for _, ch := range cfg.Channels {
+		if !ch.Enabled {
+			continue
+		}
+		for _, m := range ch.Models {
+			nameProviders[m] = append(nameProviders[m], ch.Name)
+		}
+	}
+
 	models := make([]modelView, 0, len(nameSet))
 	for name := range nameSet {
-		mv := modelView{Name: name}
+		fam := familyOf(name)
+		mv := modelView{Name: name, Family: fam, Providers: nameProviders[name]}
 		if st := agg[name]; st != nil {
 			mv.TTFT = st.StreamTTFT
 			mv.TTFB = st.NonStreamTTFB
@@ -402,18 +418,34 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		s.router.maybeReload()
 		data := s.router.ConfigJSON()
+		// v1.5.0 §7.3：附上解析后的族顺序（priority_resolved），界面据此渲染优先级面板，
+		// 不必在前端再实现一遍族归一化。探测/解析失败就不加该字段，不给假数据。
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(data, &m); err != nil {
+			writeErrJSON(w, http.StatusInternalServerError, "config parse failed")
+			return
+		}
+		pl := s.router.priorityList()
+		if b, err := json.Marshal(pl); err == nil {
+			m["priority_resolved"] = b
+		}
+		// v1.5.0 §8.2：档位徽标数据（族 → 内置档位）；探测不到就不加该字段
+		tiers := make(map[string]int, len(pl))
+		for _, f := range pl {
+			tiers[f] = familyTier(f)
+		}
+		if b, err := json.Marshal(tiers); err == nil {
+			m["family_tiers"] = b
+		}
 		// 附加本机局域网地址：仅当监听通配地址时才有意义（回环监听下
 		// 局域网访问根本不通，展示假地址是误导）。探测不到就不加该字段。
 		if isWildcardListen(s.router.Config().Listen) {
 			if ip := lanIPv4(); ip != "" {
-				var m map[string]json.RawMessage
-				if json.Unmarshal(data, &m) == nil {
-					m["lan_ip"] = json.RawMessage(`"` + ip + `"`)
-					if b, err := json.Marshal(m); err == nil {
-						data = b
-					}
-				}
+				m["lan_ip"] = json.RawMessage(`"` + ip + `"`)
 			}
+		}
+		if b, err := json.Marshal(m); err == nil {
+			data = b
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -423,10 +455,49 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
 			return
 		}
-		var cfg Config
-		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1)).Decode(&cfg); err != nil {
+		// v1.5.0 §7.2 三态：model_priority 键缺失 = 保留旧值，null/[] = 恢复默认，有值 = 整体覆盖。
+		// 整对象 Decode 会把缺失字段解析成 nil，又被 omitempty 从磁盘删掉——
+		// 用户只改「开机自启」就会丢掉已排好的顺序，所以先摘出来单独判定。
+		var raw map[string]json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1)).Decode(&raw); err != nil {
 			writeErrJSON(w, http.StatusBadRequest, "invalid config: "+err.Error())
 			return
+		}
+		if b, ok := raw["config"]; ok {
+			// 兼容 { "config": {...} } 包装的老格式
+			var inner map[string]json.RawMessage
+			if err := json.Unmarshal(b, &inner); err != nil {
+				writeErrJSON(w, http.StatusBadRequest, "invalid config: "+err.Error())
+				return
+			}
+			raw = inner
+		}
+		prioRaw, hasPrio := raw["model_priority"]
+		if hasPrio {
+			delete(raw, "model_priority")
+		}
+		var cfg Config
+		if b, err := json.Marshal(raw); err != nil {
+			writeErrJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		} else if err := json.Unmarshal(b, &cfg); err != nil {
+			writeErrJSON(w, http.StatusBadRequest, "invalid config: "+err.Error())
+			return
+		}
+		switch {
+		case !hasPrio:
+			cfg.ModelPriority = s.router.Config().ModelPriority // 键缺失 = 保留旧值
+		case string(prioRaw) == "null" || string(prioRaw) == "[]":
+			cfg.ModelPriority = nil // 显式恢复默认
+		default:
+			if err := json.Unmarshal(prioRaw, &cfg.ModelPriority); err != nil {
+				writeErrJSON(w, http.StatusBadRequest, "invalid model_priority: "+err.Error())
+				return
+			}
+			if err := validateModelPriority(cfg.ModelPriority); err != nil {
+				writeErrJSON(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 		if cfg.Port <= 0 || cfg.Port > 65535 {
 			writeErrJSON(w, http.StatusBadRequest, "port must be 1-65535")
@@ -482,6 +553,26 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// maxModelPriorityEntries / maxModelPriorityEntryLen（§7.3 上限与裁剪）
+const (
+	maxModelPriorityEntries  = 4000
+	maxModelPriorityEntryLen = 64
+)
+
+// validateModelPriority 校验用户提交的模型族顺序（§7.3）。
+// 只保存原样：服务端不排序、不补全、不去重（去重在 6.1 读取时做）。
+func validateModelPriority(list []string) error {
+	if len(list) > maxModelPriorityEntries {
+		return fmt.Errorf("model_priority has %d entries, max %d", len(list), maxModelPriorityEntries)
+	}
+	for _, f := range list {
+		if n := utf8.RuneCountInString(f); n == 0 || n > maxModelPriorityEntryLen {
+			return fmt.Errorf("model_priority entry %q is %d runes, must be 1-%d", f, n, maxModelPriorityEntryLen)
+		}
+	}
+	return nil
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
