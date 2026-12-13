@@ -41,15 +41,15 @@ README 只留三行摘要，完整的字段说明在这里。配置文件是 `di
 
 修改 `config.json` 后约 1 秒内自动生效（服务商、key、配额）；端口和监听地址改动需要重启。
 
-### 内置服务商（模板自带，界面上不可删除）
+### 内置服务商（模板自带，界面上不可删除；**表格顺序即模板默认调用顺序**）
 
 | 名称 | Base URL | 备注 |
 |---|---|---|
-| `openrouter` | `https://openrouter.ai/api/v1` | 需自己填模型名 |
 | `sensenova`（商汤） | `https://token.sensenova.cn/v1` | 需自己填模型名 |
-| `agnes` | `https://api.agnes-ai.cn/v1` | 需自己填模型名 |
-| `tokenrouter` | `https://api.tokenrouter.com/v1` | 需自己填模型名 |
 | `qiniu`（七牛云） | `https://api.qnaigc.com/v1` | 需自己填模型名 |
+| `tokenrouter` | `https://api.tokenrouter.com/v1` | 需自己填模型名 |
+| `agnes` | `https://api.agnes-ai.cn/v1` | 需自己填模型名 |
+| `openrouter` | `https://openrouter.ai/api/v1` | 需自己填模型名 |
 
 模板里 5 个内置服务商的 `api_key` 与 `models` 故意留空（空 key 或空模型的服务商会自动停用，不会造成"看着在线、一发就失败"）。填法：打开「模型」页 → 左侧选中服务商 → 右侧填 `API Keys`（一个服务商填一把） → 在「模型」区点「拉取模型清单」自动获取上游模型（拉不到时用「+ 添加模型」手填）→ 点「保存」。要加清单外的服务商，点左侧列表最下边的「+ 添加自定义服务商」。
 

@@ -8,13 +8,6 @@
   "theme": "dark",
   "channels": [
     {
-      "name": "openrouter",
-      "base_url": "https://openrouter.ai/api/v1",
-      "api_key": "",
-      "models": [],
-      "enabled": false
-    },
-    {
       "name": "sensenova",
       "base_url": "https://token.sensenova.cn/v1",
       "api_key": "",
@@ -22,8 +15,8 @@
       "enabled": false
     },
     {
-      "name": "agnes",
-      "base_url": "https://api.agnes-ai.cn/v1",
+      "name": "qiniu",
+      "base_url": "https://api.qnaigc.com/v1",
       "api_key": "",
       "models": [],
       "enabled": false
@@ -36,8 +29,15 @@
       "enabled": false
     },
     {
-      "name": "qiniu",
-      "base_url": "https://api.qnaigc.com/v1",
+      "name": "agnes",
+      "base_url": "https://api.agnes-ai.cn/v1",
+      "api_key": "",
+      "models": [],
+      "enabled": false
+    },
+    {
+      "name": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
       "api_key": "",
       "models": [],
       "enabled": false
