@@ -49,13 +49,22 @@ Go 版全部跑 `httptest`，不写 `stats.json`、不占端口。
 
 ### 竞态检测（-race）
 
-`-race` 需要 cgo，Windows 上要一个 gcc 兼容的 C 编译器。本机无 gcc 时可用 llvm-mingw 的 `clang`（解包后无需安装）：
+`-race` 需要 cgo，Windows 上要一个 gcc 兼容的 C 编译器。装一次绿色版 MinGW-w64 即可：解压即用，不改系统 PATH，不需要管理员权限。
+
+1. 从 <https://github.com/brechtsanders/winlibs_mingw/releases> 下载 `winlibs-x86_64-posix-seh-gcc-*-mingw-w64ucrt-*.zip`（约 264 MB，解压后约 0.9 GB）。
+2. 把压缩包内层的 `mingw64` 目录放到 `%LOCALAPPDATA%\ftr-toolchain\mingw64`。
+3. 运行 `tools\test-race.ps1`：脚本按 PATH → `%LOCALAPPDATA%\ftr-toolchain` → 仓库内 `.toolchain` 的顺序找 gcc，打开 cgo 后执行 `go test -race -count=1 ./...`。
+
+手工等价命令：
 
 ```powershell
-$env:PATH = "<llvm-mingw>\bin;$env:PATH"
+$env:PATH = "$env:LOCALAPPDATA\ftr-toolchain\mingw64\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:CC = "<llvm-mingw>\bin\clang.exe"
 go test -race -count=1 ./...
 ```
+
+cgo 链接时会打印一条 `ld.exe: .rsrc merge failure: multiple non-default manifests`：`rsrc_windows_amd64.syso` 自带 manifest，cgo 又追加了一个。链接仍然成功、race 版本有效；正式构建走 `CGO_ENABLED=0`，不受影响。
+
+实测环境 MinGW-w64 gcc 16.2.0 + Go 1.23.4：`go test -race -count=1 ./...` → `ok freetoken-router 28.111s`，无数据竞争报告。
 
 `concurrency_test.go` 会起 100 个 goroutine 同抢一个模型的额度，既查数据竞争，也断言计数精确对上（请求数与 token 数不能丢、不能重复记）。

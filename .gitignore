@@ -23,3 +23,6 @@ config.local.json
 
 # 内部审核报告不入库（含本机路径与运维细节）
 docs/review/
+
+# 本地 C 工具链（跑 go test -race 用，见 docs/BUILD.md「竞态检测」）
+.toolchain/
