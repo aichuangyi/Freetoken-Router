@@ -51,19 +51,20 @@ type Router struct {
 	// 只影响顺序、不删候选；纯内存，重启即失。
 	familyCooldown map[string]int64
 	// priorityList 缓存：配置指针或用户 model_priority 变了才重算（见 priorityList）
-	prioMu    sync.Mutex
-	prioCfg   *Config
-	prioUser  string
-	prioCache []string
-	noTools   map[string]bool // 渠道名 → 不支持 tools（v1.3 P2 运行时学习，不落盘）
-	cfgPath   string
-	cfgMtime  time.Time
-	lastChk   int64 // atomic，热重载检查节流
-	dirty     atomic.Bool
-	stop      chan struct{}
-	closeOne  sync.Once
-	probeMu   sync.Mutex // 探针串行化：启动自检与手动「立即体检」不并发
-	probeBusy atomic.Bool
+	prioMu           sync.Mutex
+	prioCfg          *Config
+	prioUser         string
+	prioCache        []string
+	prioDisplayCache []string        // 展示序缓存（priority_resolved 用；与 prioCache 同一把键）
+	noTools          map[string]bool // 渠道名 → 不支持 tools（v1.3 P2 运行时学习，不落盘）
+	cfgPath          string
+	cfgMtime         time.Time
+	lastChk          int64 // atomic，热重载检查节流
+	dirty            atomic.Bool
+	stop             chan struct{}
+	closeOne         sync.Once
+	probeMu          sync.Mutex // 探针串行化：启动自检与手动「立即体检」不并发
+	probeBusy        atomic.Bool
 }
 
 func NewRouter(cfg *Config, stats *StatsFile, cfgPath string) *Router {
@@ -354,10 +355,20 @@ const stickyImmunityTop = 3
 // tierNonChat 3 档族（嵌入/语音/重排/OCR 等）：不进自动降级链。
 const tierNonChat = 3
 
-// priorityList 返回合并后的族顺序（L1）。
-// 用户配的 model_priority 优先，缺的按内置档位表补齐，最后是内置表里没有的未知族。
+// priorityList 返回 L1 路由序：用户 model_priority 优先，缺的按能力序 → 内置档位表补齐，
+// 未知族垫底。能力序与内置档位永远先于未收录族被调用（Codex 审核 P1：默认序不得污染路由）。
 // 结果按「配置指针 + 用户列表」缓存：热重载会换配置指针，用户改列表则字符串变。
 func (r *Router) priorityList() []string {
+	return r.priorityListWith(false)
+}
+
+// priorityDisplayList 界面展示序（GET /api/config 的 priority_resolved 数据源）：
+// 与路由序唯一的差别是未知族置顶（用户新接入的模型一眼可见）；路由调用一律用 priorityList。
+func (r *Router) priorityDisplayList() []string {
+	return r.priorityListWith(true)
+}
+
+func (r *Router) priorityListWith(displayOrder bool) []string {
 	r.mu.RLock()
 	cfg := r.cfg
 	user := append([]string(nil), cfg.ModelPriority...)
@@ -382,14 +393,26 @@ func (r *Router) priorityList() []string {
 	key := strings.Join(user, "\x1f")
 	r.prioMu.Lock()
 	if r.prioCfg == cfg && r.prioUser == key {
-		cached := r.prioCache
-		r.prioMu.Unlock()
-		return cached
+		if displayOrder {
+			if r.prioDisplayCache != nil {
+				cached := r.prioDisplayCache
+				r.prioMu.Unlock()
+				return cached
+			}
+		} else if r.prioCache != nil {
+			cached := r.prioCache
+			r.prioMu.Unlock()
+			return cached
+		}
 	}
-	merged := mergePriorityList(user, available)
+	merged := mergePriorityList(user, available, displayOrder)
+	if displayOrder {
+		r.prioDisplayCache = merged
+	} else {
+		r.prioCache = merged
+	}
 	r.prioCfg = cfg
 	r.prioUser = key
-	r.prioCache = merged
 	r.prioMu.Unlock()
 	return merged
 }

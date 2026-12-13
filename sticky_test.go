@@ -39,7 +39,9 @@ func TestSessionKeyStable(t *testing.T) {
 }
 
 // 粘性重排（v1.5.0 族级）：命中族整块提前；置顶前三免疫；用户置顶豁免；冷却回落。
-// foo-3 是未收录族，在 deepseek-4.1 / qwen3-max / glm-4.6 之后（rank 3），可重排。
+// v1.5.3 拆分后路由序 = 能力序 → 内置档位表 → 未知族垫底（Codex 审核 P1：未知族不得污染路由）；
+// 未知族置顶只发生在界面展示序（priority_resolved）。本测试走路由序：
+// deepseek-4.1 / qwen3-max / glm-4.6 在前，foo-3 / zzz-9 两个未收录族垫底（rank 3、4）。
 func TestSelectModelStickyRearrange(t *testing.T) {
 	cfg := &Config{
 		Channels: []Channel{
@@ -47,6 +49,7 @@ func TestSelectModelStickyRearrange(t *testing.T) {
 			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"qwen3-max"}, Enabled: true},
 			{Name: "c", BaseURL: "http://z", APIKeys: []string{"k3"}, Models: []string{"glm-4.6"}, Enabled: true},
 			{Name: "d", BaseURL: "http://w", APIKeys: []string{"k4"}, Models: []string{"foo-3"}, Enabled: true},
+			{Name: "e", BaseURL: "http://v", APIKeys: []string{"k5"}, Models: []string{"zzz-9"}, Enabled: true},
 		},
 	}
 	stats := &StatsFile{Keys: map[string]*KeyStats{}, Models: map[string]*ModelStats{}}
@@ -54,43 +57,44 @@ func TestSelectModelStickyRearrange(t *testing.T) {
 	t.Cleanup(r.Close)
 
 	req := &ChatRequest{Model: "freetoken-auto"}
+	// 路由序：内置档位表在前（deepseek-4.1 旗舰档 Order 0 → qwen3-max → glm-4.6），未知族垫底
 	if got := r.selectModel(req, "", false)[0].Key; got != "a:DeepSeek-V4.1" {
-		t.Fatalf("无粘性时应按族顺序，首个 = %q", got)
+		t.Fatalf("路由序首个应为旗舰档 deepseek-4.1，实际 %q", got)
 	}
 
-	// 命中 rank>=3 的族：整块提前
-	r.sticky.Remember("fp", "foo-3", time.Now().UnixMilli())
-	if got := r.selectModel(req, "fp", false)[0].Key; got != "d:foo-3" {
-		t.Fatalf("粘性应把 foo-3 整块提到最前，实际 %q", got)
+	// 命中 rank>=3 的族：整块提前（zzz-9 从 rank 4 提到最前）
+	r.sticky.Remember("fp", "zzz-9", time.Now().UnixMilli())
+	if got := r.selectModel(req, "fp", false)[0].Key; got != "e:zzz-9" {
+		t.Fatalf("粘性应把 zzz-9 整块提到最前，实际 %q", got)
 	}
 	r.sticky.Forget("fp")
 
-	// 置顶前三免疫：命中 deepseek-4.1（rank 0），重排是白搬
-	r.sticky.Remember("fp", "deepseek-4.1", time.Now().UnixMilli())
+	// 置顶前三免疫：命中 glm-4.6（rank 2），重排是白搬
+	r.sticky.Remember("fp", "glm-4.6", time.Now().UnixMilli())
 	if got := r.selectModel(req, "fp", false)[0].Key; got != "a:DeepSeek-V4.1" {
-		t.Fatalf("置顶前三的族不该被重排，首个 = %q", got)
+		t.Fatalf("置顶前三的族不该被重排（顺序保持不变），首个 = %q", got)
 	}
 	r.sticky.Forget("fp")
 
 	// 用户置顶豁免：model_priority 前三里有候选族，粘性不得顶掉用户意图
-	cfg.ModelPriority = []string{"glm-4.6"}
-	r.sticky.Remember("fp", "foo-3", time.Now().UnixMilli())
+	cfg.ModelPriority = []string{"glm-4.6", "qwen3-max", "deepseek-4.1"}
+	r.sticky.Remember("fp", "zzz-9", time.Now().UnixMilli())
 	if got := r.selectModel(req, "fp", false)[0].Key; got != "c:glm-4.6" {
 		t.Fatalf("用户置顶的族不该被粘性顶掉，首个 = %q", got)
 	}
 	r.sticky.Forget("fp")
 
-	cfg.ModelPriority = nil // 上一小节置顶过 glm-4.6，清掉免得污染冷却小节
+	cfg.ModelPriority = nil // 上一小节置顶过，清掉免得污染冷却小节
 	// 冷却中的粘性模型被过滤后，回落到顺序首位（族级冷却只挪序，这里是模型冷却删候选）
-	stats.Models["d:foo-3"] = &ModelStats{CooldownUntil: 1 << 62}
-	r.sticky.Remember("fp", "foo-3", time.Now().UnixMilli())
+	stats.Models["b:qwen3-max"] = &ModelStats{CooldownUntil: 1 << 62}
+	r.sticky.Remember("fp", "qwen3-max", time.Now().UnixMilli())
 	if got := r.selectModel(req, "fp", false)[0].Key; got != "a:DeepSeek-V4.1" {
 		t.Fatalf("冷却的粘性模型应被过滤，实际 %q", got)
 	}
 	r.sticky.Forget("fp")
 
-	// 过期条目等同不存在
-	r.sticky.Remember("fp2", "foo-3", time.Now().UnixMilli()-stickyTTL.Milliseconds()-1)
+	// 过期条目等同不存在：按路由序，首个仍是旗舰档 deepseek-4.1
+	r.sticky.Remember("fp2", "qwen3-max", time.Now().UnixMilli()-stickyTTL.Milliseconds()-1)
 	if got := r.selectModel(req, "fp2", false)[0].Key; got != "a:DeepSeek-V4.1" {
 		t.Fatalf("过期粘性应失效，实际 %q", got)
 	}

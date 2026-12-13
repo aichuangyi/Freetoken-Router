@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -229,5 +230,29 @@ func TestPriorityResolvedAndStatusView(t *testing.T) {
 		if len(got) != want {
 			t.Errorf("%s.providers = %v, want %d（按模型名的启用渠道数）", name, mv["providers"], want)
 		}
+	}
+}
+
+// 前端 payload 契约（Codex 审核 P1）：ui/app.js 的 configPayload() 提交的形状是
+// channels 数组 + 顶层 model_priority。v1.5.3 修复前 model_priority 被嵌进
+// channels.map 内部，服务端顶层找不到，面板编辑静默不落盘。此测试按 app.js 的
+// 实际提交形状打一次 POST，断言顺序真的写进了配置文件。
+func TestFrontendPayloadShapePersistsPriority(t *testing.T) {
+	cfg := &Config{
+		Port: 34568,
+		Channels: []Channel{
+			{Name: "a", BaseURL: "http://x", APIKeys: []string{"k1"}, Models: []string{"DeepSeek-V4.1"}, Enabled: true},
+			{Name: "b", BaseURL: "http://y", APIKeys: []string{"k2"}, Models: []string{"qwen3-max"}, Enabled: true},
+		},
+	}
+	ts, _ := newPriorityServer(t, cfg)
+
+	// 与 ui/app.js configPayload() 同构：channels 在前，model_priority 是顶层键，port 必填
+	body := `{"port":34568,"channels":[{"name":"a","base_url":"http://x","api_key":"k1","models":["DeepSeek-V4.1"],"enabled":true},{"name":"b","base_url":"http://y","api_key":"k2","models":["qwen3-max"],"enabled":true}],"model_priority":["qwen3-max","deepseek-4.1"]}`
+	if code, b := postConfig(t, ts, body); code != 200 {
+		t.Fatalf("前端形状提交应成功：%d %s", code, b)
+	}
+	if got := savedPriority(t); !reflect.DeepEqual(got, []string{"qwen3-max", "deepseek-4.1"}) {
+		t.Fatalf("顶层 model_priority 应落盘，实际 %v", got)
 	}
 }

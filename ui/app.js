@@ -111,6 +111,7 @@ const I18N = {
   'providers.meta': '{models} 个模型',
   'providers.moveUp': '上移（优先使用）',
   'providers.moveDown': '下移',
+  'providers.l3Noop': '同一渠道里每个模型族只有一个模型时不显示 ▲▼：这些模型的先后由「模型优先级」里的族顺序决定。',
   'providers.realReq': '实际请求：',
   'providers.noModels': '未配置模型，先在上面添加',
   'providers.enableNoModels': '还没有模型：请先在上方添加或拉取模型',
@@ -240,6 +241,7 @@ const I18N = {
   'providers.meta': '{models} models',
   'providers.moveUp': 'Move up (try first)',
   'providers.moveDown': 'Move down',
+  'providers.l3Noop': '▲▼ appear only when a family has two or more models in this channel — otherwise the model-family priority panel decides the order.',
   'providers.realReq': 'Actual request:',
   'providers.noModels': 'No models yet — add one above',
   'providers.enableNoModels': 'No models yet — add or fetch models above',
@@ -714,9 +716,14 @@ function moveFamily(i, dir) {
 
 // L3 渠道内模型顺序（§8.5）：只改该渠道的 models 数组，不影响 L1 族顺序；
 // 保存沿用 configPayload 的 models，服务端不排序、不去重。
+// 只和「最近的同族模型」交换：跨族的相对位置不影响调度（族顺序说了算），
+// 跳过它们能让一次点击就看到实际效果，也不会打乱其它族的书写顺序。
 function moveModel(ch, idx, dir) {
   const arr = ch.models;
-  const j = idx + dir;
+  if (idx < 0 || idx >= arr.length) return;
+  const fam = familyOf(arr[idx]);
+  let j = idx + dir;
+  while (j >= 0 && j < arr.length && familyOf(arr[j]) !== fam) j += dir;
   if (j < 0 || j >= arr.length) return;
   [arr[idx], arr[j]] = [arr[j], arr[idx]];
   pvDirty = true; // 复用详情页脏标记
@@ -799,6 +806,18 @@ function renderProviderDetail() {
   }
   state.selected = ch.name;
   const models = (ch.models || []).slice();
+  // L3 只在「同一渠道里同族有多个模型」时才影响调用顺序：按这个条件决定要不要渲染 ▲▼。
+  // 每个族只有一支的渠道，这些模型的先后完全由「模型优先级」的族顺序决定，摆箭头只会误导。
+  const fams = models.map((m) => familyOf(m));
+  const famCount = {};
+  fams.forEach((f) => { famCount[f] = (famCount[f] || 0) + 1; });
+  const famNeighbor = (from, dir) => {
+    for (let k = from + dir; k >= 0 && k < fams.length; k += dir) {
+      if (fams[k] === fams[from]) return true;
+    }
+    return false;
+  };
+  const anyMultiFam = fams.some((f) => famCount[f] > 1);
   const stats = (state.status && state.status.models) || [];
   const rows = models.map((m, si) => {
     const s = stats.find((x) => x.name === m) || {};
@@ -812,10 +831,9 @@ function renderProviderDetail() {
       <td class="mono">${esc(m)}</td>
       <td>${s.reqs || 0}</td>
       <td>${st}</td>
-      <td class="pv-moves">
-        <button type="button" class="small pv-mup${si === 0 ? ' dis' : ''}" data-idx="${si}" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
-        <button type="button" class="small pv-mdown${si === models.length - 1 ? ' dis' : ''}" data-idx="${si}" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>
-      </td>
+      <td class="pv-moves">${famCount[fams[si]] > 1 ? `
+        <button type="button" class="small pv-mup${famNeighbor(si, -1) ? '' : ' dis'}" data-idx="${si}" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
+        <button type="button" class="small pv-mdown${famNeighbor(si, 1) ? '' : ' dis'}" data-idx="${si}" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>` : ''}</td>
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
     </tr>`;
   }).join('');
@@ -848,7 +866,7 @@ function renderProviderDetail() {
       <button class="small pv-fetch">${t('discover.fetch')}</button>
     </div>
     ${models.length
-      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th><th></th></tr>${rows}</table>`
+      ? `<table><tr><th>${t('table.model')}</th><th>${t('table.requests')}</th><th>${t('table.status')}</th><th></th><th></th></tr>${rows}</table>${anyMultiFam ? '' : `<div class="hint pv-l3hint">${esc(t('providers.l3Noop'))}</div>`}`
       : `<div class="channel">${t('providers.noModels')}</div>`}
 
     <div class="row pv-foot">
@@ -1350,9 +1368,11 @@ function configPayload() {
       // 空覆盖项不提交：omitempty 只在为空 map 时省掉，留着「四项全 0」的条目没意义
       model_quotas: Object.assign({}, c.model_quotas || {}),
       model_limits: Object.assign({}, c.model_limits || {}),
-      // v1.5.0 L1：只有编辑过才提交；undefined = 不覆盖（保留服务端默认顺序）
-      model_priority: state.priorityDirty ? (state.priority || []).filter((f) => knownFamilies().has(f)) : undefined,
     })),
+    // v1.5.0 L1：只有编辑过才提交；undefined = 不覆盖（保留服务端默认顺序）
+    // v1.5.3 修复：model_priority 必须在顶层（服务端在顶层 raw map 找键），
+    // 之前误写在 channels.map() 内部，服务端永远看不到——面板编辑静默不落盘（Codex 审核 P1）。
+    model_priority: state.priorityDirty ? (state.priority || []).filter((f) => knownFamilies().has(f)) : undefined,
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
     probe: (state.config && state.config.probe) || undefined,
   };
@@ -1500,6 +1520,18 @@ $('providerModal').addEventListener('click', (e) => {
   if (e.target.id === 'providerModal') closeAddProvider();
 });
 $('cfgSave').addEventListener('click', saveConfig);
+// Star 按钮：本机（桌面窗口 / 本机浏览器）交给系统默认浏览器打开，不在 webview 里另开窗口；
+// 远程访问时保留链接默认行为，由观看者自己的浏览器打开。
+// 接口失败就退回默认行为——不能点了没反应却看着像成功。
+const ghStarBtn = document.querySelector('.gh-star-btn');
+if (ghStarBtn && pageIsLoopback()) ghStarBtn.addEventListener('click', (e) => {
+  e.preventDefault();
+  const starUrl = ghStarBtn.getAttribute('href') || '';
+  if (!starUrl) return;
+  fetch('/api/open-url?url=' + encodeURIComponent(starUrl), { method: 'POST', headers: authHeaders() })
+    .then((resp) => { if (!resp.ok) window.open(starUrl, '_blank', 'noopener'); })
+    .catch(() => { window.open(starUrl, '_blank', 'noopener'); });
+});
 
 // 恢复默认（§8.3）：二次确认后提交空数组；失败在面板内如实显示，不假装成功
 $('ppReset').addEventListener('click', async () => {

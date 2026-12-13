@@ -92,6 +92,21 @@ func TestBuiltinFamilyOrderExcludesNonChat(t *testing.T) {
 	}
 }
 
+// 能力序：清单 12 条必须全部解析成族且保持书写顺序，漏一条就说明归一化或别名表出问题。
+func TestCapabilityFamilyOrder(t *testing.T) {
+	if len(capabilityOrder) != 12 {
+		t.Fatalf("能力序清单应为 12 条，实际 %d 条", len(capabilityOrder))
+	}
+	want := []string{
+		"kimi-k3", "deepseek-v4-1-flash-1017", "deepseek-flash", "glm-5-3",
+		"nemotron-3-ultra-550b-a55b0", "conatus", "sensenova-6-8-flash", "muse-ember-1-1",
+		"agnes-3-0-flash", "glm-4.5-air", "sensenova-6-8-flash-lite", "sensenova-u1-6-lite",
+	}
+	if !reflect.DeepEqual(capabilityFamilyOrder, want) {
+		t.Fatalf("能力序 = %v, want %v", capabilityFamilyOrder, want)
+	}
+}
+
 // mergePriorityList：用户在前 → 内置补齐 → 未知族按渠道数降序、字典序兜底。
 func TestMergePriorityList(t *testing.T) {
 	available := map[string]int{
@@ -102,7 +117,7 @@ func TestMergePriorityList(t *testing.T) {
 		"bge-x":        1, // 3 档：永不进自动链
 		"unused-fam":   0, // 没有渠道提供：跳过
 	}
-	got := mergePriorityList([]string{"qwen3-max", "qwen3-max", "  ", "foo-3"}, available)
+	got := mergePriorityList([]string{"qwen3-max", "qwen3-max", "  ", "foo-3"}, available, false)
 	// 用户项去重保序在前；内置表补齐未出现的；未知族按渠道数 → 字典序
 	if got[0] != "qwen3-max" || got[1] != "foo-3" {
 		t.Fatalf("用户项应去重保序在最前：%v", got)
@@ -122,10 +137,53 @@ func TestMergePriorityList(t *testing.T) {
 // 未知族同渠道数时按字典序，保证顺序稳定（界面刷新不跳行）。
 func TestMergePriorityListUnknownTieBreak(t *testing.T) {
 	available := map[string]int{"aaa-unknown": 1, "zzz-unknown": 1, "mmm-unknown": 1}
-	got := mergePriorityList(nil, available)
+	got := mergePriorityList(nil, available, false)
 	want := []string{"aaa-unknown", "mmm-unknown", "zzz-unknown"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("同渠道数未知族应按字典序：%v", got)
+	}
+}
+
+// 路由默认序（用户没有自定义列表）：能力序 → 内置档位表 → 未知族垫底。
+// 未知族必须垫底：旗舰档永远先于未收录族被调用（Codex 审核 P1：默认序不得污染路由）。
+func TestDefaultOrderCapabilityBeforeBuiltin(t *testing.T) {
+	available := map[string]int{
+		"my-new-model": 1, // 用户新增：档位未收录、不在能力表 → 垫底
+		"kimi-k3":      1, // 能力序第 1
+		"glm-5-3":      1, // 能力序第 4
+		"glm-4.5-air":  1, // 能力序第 10，同时也是内置 2 档族
+		"deepseek-4.1": 3, // 内置 0 档，但不在能力表 → 必须排在能力序之后
+	}
+	got := mergePriorityList(nil, available, false)
+	want := []string{"kimi-k3", "glm-5-3", "glm-4.5-air", "deepseek-4.1", "my-new-model"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("路由默认顺序 = %v, want %v", got, want)
+	}
+}
+
+// 展示默认序：未知族置顶（用户新接入的模型一眼可见），其余同路由序。
+func TestDisplayOrderUnknownFirst(t *testing.T) {
+	available := map[string]int{
+		"my-new-model": 1, // 用户新增：档位未收录、不在能力表 → 展示序置顶
+		"kimi-k3":      1, // 能力序第 1
+		"glm-5-3":      1, // 能力序第 4
+		"glm-4.5-air":  1, // 能力序第 10，同时也是内置 2 档族
+		"deepseek-4.1": 3, // 内置 0 档，但不在能力表 → 排在能力序之后
+	}
+	got := mergePriorityList(nil, available, true)
+	want := []string{"my-new-model", "kimi-k3", "glm-5-3", "glm-4.5-air", "deepseek-4.1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("展示默认顺序 = %v, want %v", got, want)
+	}
+}
+
+// 用户自定义列表时能力序不参与：用户排的必须原样生效，能力表里的族也不能被丢掉。
+func TestUserListOverridesCapabilityOrder(t *testing.T) {
+	available := map[string]int{"kimi-k3": 1, "glm-5-3": 1}
+	got := mergePriorityList([]string{"glm-5-3"}, available, false)
+	want := []string{"glm-5-3", "kimi-k3"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("用户自定义顺序 = %v, want %v", got, want)
 	}
 }
 

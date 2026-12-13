@@ -66,6 +66,33 @@ var defaultFamilies = []familyDef{
 // 这些族不进自动路由候选，但客户端显式指定模型名时仍可直连（见 proxy.go 的 isAlias 分支）。
 var tier3Prefixes = []string{"bge-", "text-embedding-", "whisper-", "tts-", "rerank-", "ocr-"}
 
+// capabilityOrder 默认能力排序（1 最强）：按强弱从高到低书写的模型清单。
+// 它只决定「默认顺序」，不改档位表——清单里的族若不在 defaultFamilies 中，档位仍是 9（其他）。
+// 这里写原始模型名而不是族 ID：清单来自渠道里的实际写法，归一化交给 familyOf。
+// 注意：这是作者环境按自家渠道调校的值（v1.5.2 引入），不是通用权威排名；
+// 其他用户部署时可用模型页整体覆盖（model_priority），覆盖后本清单不再参与。
+var capabilityOrder = []string{
+	"kimi-k3",
+	"deepseek-v4-1-flash-1017",
+	"deepseek-flash",
+	"glm-5-3",
+	"nemotron-3-ultra-550b-a55b0",
+	"conatus",
+	"sensenova-6-8-flash",
+	"muse-ember-1-1",
+	"agnes-3-0-flash",
+	"glm-4.5-air",
+	"sensenova-6-8-flash-lite",
+	"sensenova-u1-6-lite",
+}
+
+var (
+	// capabilityFamilyOrder capabilityOrder 归一化成规范族 ID 后的有序表（去重、跳过非对话族）。
+	capabilityFamilyOrder []string
+	// capabilityFamilies capabilityFamilyOrder 的集合形态：判断某族是否已写在能力表里。
+	capabilityFamilies = map[string]bool{}
+)
+
 var (
 	// familyAliases 别名 → 规范族 ID。由 defaultFamilies 在 init 时构建。
 	familyAliases = map[string]string{}
@@ -107,6 +134,17 @@ func init() {
 	builtinFamilyOrder = make([]string, 0, len(order))
 	for _, def := range order {
 		builtinFamilyOrder = append(builtinFamilyOrder, def.ID)
+	}
+
+	// 能力序：alias 表建好之后再归一化，否则 glm-4.5-air 这类带点的名字会落成另一个键
+	capabilityFamilyOrder = make([]string, 0, len(capabilityOrder))
+	for _, name := range capabilityOrder {
+		fam := familyOf(name)
+		if fam == "" || capabilityFamilies[fam] || familyTier(fam) == tierNonChat {
+			continue
+		}
+		capabilityFamilies[fam] = true
+		capabilityFamilyOrder = append(capabilityFamilyOrder, fam)
 	}
 }
 
@@ -260,15 +298,23 @@ func familyTier(id string) int {
 	return tierUnknown
 }
 
-// mergePriorityList 合并出当前生效的族顺序：
+// mergePriorityList 合并出族顺序。displayOrder 选择序的用途（Codex 审核 P1：两序必须拆开）：
+//   - displayOrder=false（L1 路由序）：能力序 → 内置档位表 → 未知族垫底。
+//     旗舰档永远先于未收录族被调用，未知族不会污染路由。
+//   - displayOrder=true（界面展示序）：未知族置顶（用户新接入的模型一眼可见），其余同路由序。
+//
+// 两序只在「用户没有自定义 model_priority」时不同；自定义时完全一致。
+//
+// 通用规则：
 //  1. 用户列表在前（去重、丢弃空串；不校验是否存在于当前配置，用户可能先排好再配渠道）
-//  2. 内置表按 Tier → Order 追加，跳过已出现在用户列表的、当前没有任何启用渠道提供的、以及 3 档（非对话）
-//  3. 未收录族（档位 9）按「渠道数降序 → 字典序」追加
+//  2. 用户没有自定义列表时按 capabilityOrder 的能力序补齐
+//  3. 内置档位表按 Tier → Order 追加，跳过已出现过、当前没有启用渠道提供的、以及 3 档（非对话）
+//  4. 仍未收录的族（档位 9）按「渠道数降序 → 字典序」追加
 //
 // available 是「族 → 提供它的启用渠道数」。
-func mergePriorityList(user []string, available map[string]int) []string {
-	seen := make(map[string]bool, len(user)+len(builtinFamilyOrder))
-	out := make([]string, 0, len(user)+len(builtinFamilyOrder))
+func mergePriorityList(user []string, available map[string]int, displayOrder bool) []string {
+	seen := make(map[string]bool, len(user)+len(capabilityFamilyOrder)+len(builtinFamilyOrder))
+	out := make([]string, 0, len(seen))
 
 	for _, fam := range user {
 		fam = strings.TrimSpace(fam)
@@ -279,6 +325,20 @@ func mergePriorityList(user []string, available map[string]int) []string {
 		out = append(out, fam)
 	}
 
+	if len(out) == 0 {
+		if displayOrder {
+			// 展示序：未知族置顶，免得新接入的模型被埋在几十个内置族后面看不见。
+			out = append(out, gatherUnknownFamilies(available, seen, true)...)
+		}
+		for _, fam := range capabilityFamilyOrder {
+			if seen[fam] || available[fam] <= 0 {
+				continue
+			}
+			seen[fam] = true
+			out = append(out, fam)
+		}
+	}
+
 	for _, fam := range builtinFamilyOrder {
 		if seen[fam] || available[fam] <= 0 {
 			continue
@@ -287,9 +347,19 @@ func mergePriorityList(user []string, available map[string]int) []string {
 		out = append(out, fam)
 	}
 
+	return append(out, gatherUnknownFamilies(available, seen, false)...)
+}
+
+// gatherUnknownFamilies 收集档位未收录、尚未出现过的族；skipCapability 为真时跳过已写在能力表里的族。
+// 排序按「渠道数降序 → 字典序」，保证顺序稳定（界面刷新不跳行）。
+// 返回前把结果标记进 seen：一次合并里同一族只能出现一次。
+func gatherUnknownFamilies(available map[string]int, seen map[string]bool, skipCapability bool) []string {
 	rest := make([]string, 0, len(available))
 	for fam, n := range available {
 		if n <= 0 || seen[fam] || familyTier(fam) != tierUnknown {
+			continue
+		}
+		if skipCapability && capabilityFamilies[fam] {
 			continue
 		}
 		rest = append(rest, fam)
@@ -300,5 +370,8 @@ func mergePriorityList(user []string, available map[string]int) []string {
 		}
 		return rest[i] < rest[j]
 	})
-	return append(out, rest...)
+	for _, fam := range rest {
+		seen[fam] = true
+	}
+	return rest
 }

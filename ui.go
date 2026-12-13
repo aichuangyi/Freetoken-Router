@@ -425,7 +425,8 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			writeErrJSON(w, http.StatusInternalServerError, "config parse failed")
 			return
 		}
-		pl := s.router.priorityList()
+		// v1.5.3：priority_resolved 用展示序（未知族置顶），路由内部仍用路由序（未知族垫底）
+		pl := s.router.priorityDisplayList()
 		if b, err := json.Marshal(pl); err == nil {
 			m["priority_resolved"] = b
 		}

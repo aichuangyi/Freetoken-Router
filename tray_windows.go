@@ -38,6 +38,7 @@ var (
 	procTrackPopupMenu      = windows.NewLazySystemDLL("user32.dll").NewProc("TrackPopupMenuW")
 	procDestroyMenu         = windows.NewLazySystemDLL("user32.dll").NewProc("DestroyMenu")
 	procPostMessageW        = windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
+	procGetCursorPos        = windows.NewLazySystemDLL("user32.dll").NewProc("GetCursorPos")
 	procCreateIconFromResEx = windows.NewLazySystemDLL("user32.dll").NewProc("CreateIconFromResourceEx") // 注意：无 W 后缀，按原始字节解析
 	procLoadIconW           = windows.NewLazySystemDLL("user32.dll").NewProc("LoadIconW")
 	procDefWindowProcW      = windows.NewLazySystemDLL("user32.dll").NewProc("DefWindowProcW")
@@ -64,6 +65,12 @@ const (
 	nimAdd            = 0                  // Shell_NotifyIconW 的 NIM_ADD=0（NIM_MODIFY 才是 1）
 	nimDelete         = 2                  // Shell_NotifyIconW 的 NIM_DELETE
 )
+
+// POINT 对应 winuser.h 的 POINTL（GetCursorPos 出参，托盘菜单要弹在鼠标处）
+type point struct {
+	X int32
+	Y int32
+}
 
 // notifyIconData 对应 winuser.h 的 NOTIFYICONDATAW（用到 guidItem 为止的旧版布局，
 // Shell_NotifyIconW 按 cbSize 识别，越界字段不会被读到）。
@@ -242,8 +249,18 @@ func (t *tray) showMenu() {
 	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdShowWindow, uintptr(unsafe.Pointer(showLabel)))
 	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdQuit, uintptr(unsafe.Pointer(quitLabel)))
 	procSetForegroundWindow.Call(uintptr(t.winHwnd))
-	cmd, _, _ := procTrackPopupMenu.Call(
-		uintptr(menu), tpmReturnCmd|tpmRightButton, 0, 0, 0, uintptr(t.winHwnd), 0)
+	// v1.5.3 修复：菜单必须弹在鼠标位置。TrackPopupMenu 的坐标参数是屏幕坐标，
+	// 原来硬传 0,0 → 菜单弹在屏幕左上角，用户根本看不到（表现为「右键没反应」）。
+	var pt point
+	var cmd uintptr
+	if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); ok != 0 {
+		cmd, _, _ = procTrackPopupMenu.Call(
+			uintptr(menu), tpmReturnCmd|tpmRightButton, uintptr(pt.X), uintptr(pt.Y), uintptr(t.winHwnd), 0)
+	} else {
+		// GetCursorPos 失败（极少见）：退回屏幕中央，至少菜单可见
+		cmd, _, _ = procTrackPopupMenu.Call(
+			uintptr(menu), tpmReturnCmd|tpmRightButton, 640, 360, uintptr(t.winHwnd), 0)
+	}
 	procDestroyMenu.Call(uintptr(menu))
 	procPostMessageW.Call(uintptr(t.winHwnd), 0x0000, 0, 0) // WM_NULL
 	switch cmd {
