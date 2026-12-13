@@ -5,6 +5,7 @@ package main
 import (
 	"embed"
 	"log"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -40,6 +41,7 @@ var (
 	procCreateIconFromResEx = windows.NewLazySystemDLL("user32.dll").NewProc("CreateIconFromResourceEx") // 注意：无 W 后缀，按原始字节解析
 	procLoadIconW           = windows.NewLazySystemDLL("user32.dll").NewProc("LoadIconW")
 	procDefWindowProcW      = windows.NewLazySystemDLL("user32.dll").NewProc("DefWindowProcW")
+	procRegisterWindowMsgW  = windows.NewLazySystemDLL("user32.dll").NewProc("RegisterWindowMessageW")
 )
 
 const (
@@ -57,36 +59,44 @@ const (
 	tpmRightButton    = 0x00000002
 	mfString          = 0x00000000
 	idiApplication    = 32512
-	iconVersion       = 0x00030000 // CreateIconFromResourceEx 的图标版本
+	iconVersion       = 0x00030000         // CreateIconFromResourceEx 的图标版本
+	trayInitMsg       = wmUserBase + 0x501 // 消息循环起来后再挂图标（线程没有消息泵时 shell 会拒绝 NIM_ADD）
+	nimAdd            = 0                  // Shell_NotifyIconW 的 NIM_ADD=0（NIM_MODIFY 才是 1）
+	nimDelete         = 2                  // Shell_NotifyIconW 的 NIM_DELETE
 )
 
 // notifyIconData 对应 winuser.h 的 NOTIFYICONDATAW（用到 guidItem 为止的旧版布局，
 // Shell_NotifyIconW 按 cbSize 识别，越界字段不会被读到）。
 type notifyIconData struct {
-	CbSize      uint32
-	HWnd        windows.Handle
-	UID         uint32
-	UFlags      uint32
-	CallbackMsg uint32
-	HIcon       windows.Handle
-	SzTip       [128]uint16
-	DwState     uint32
-	DwStateMask uint32
-	SzInfo      [256]uint16
-	UTimeout    uint32
-	SzInfoTitle [64]uint16
-	DwInfoFlags uint32
-	GuidItem    [16]byte
+	CbSize       uint32
+	HWnd         windows.Handle
+	UID          uint32
+	UFlags       uint32
+	CallbackMsg  uint32
+	HIcon        windows.Handle
+	SzTip        [128]uint16
+	DwState      uint32
+	DwStateMask  uint32
+	SzInfo       [256]uint16
+	UTimeout     uint32
+	SzInfoTitle  [64]uint16
+	DwInfoFlags  uint32
+	GuidItem     [16]byte
+	HBalloonIcon windows.Handle
 }
 
 // tray 管理托盘图标与主窗口的显示/退出回调。全部调用都发生在窗口消息循环线程，
 // 不需要加锁。直接用主窗口 HWND 做托盘消息窗口，不创建独立消息窗口。
 type tray struct {
+	mu        sync.Mutex     // 防止重复挂载时并发改写 nid
 	winHwnd   windows.Handle // 被子类化的主窗口（同时作为托盘消息窗口）
 	origProc  uintptr        // 主窗口原始窗口过程
 	iconAdded bool
 	icon      windows.Handle
 }
+
+// taskbarCreatedMsg Explorer 重启后广播的注册消息；0 表示没注册上（消息循环里跳过）。
+var taskbarCreatedMsg uintptr
 
 // trayInstance 全局实例：desktop_windows.go 在窗口创建后 start，
 // 消息循环线程内读写，不需要锁。
@@ -154,9 +164,27 @@ func (t *tray) start(winHwnd windows.Handle) {
 	t.origProc = orig
 	procSetWindowLongPtrW.Call(uintptr(winHwnd), gwlpWndProc, windows.NewCallback(traySubclassProc))
 
-	t.icon = makeTrayIcon()
+	// Explorer 重启后会广播 TaskbarCreated，收到就把图标重新挂回去
+	if name, err := windows.UTF16PtrFromString("TaskbarCreated"); err == nil {
+		if m, _, _ := procRegisterWindowMsgW.Call(uintptr(unsafe.Pointer(name))); m != 0 {
+			taskbarCreatedMsg = m
+		}
+	}
+
+	// 图标不在这里直接挂：此刻窗口消息循环还没开始跑，线程没有消息泵，
+	// shell 会直接拒绝 NIM_ADD（本机实测恒失败）。投一条消息，等 Run 转起来后再挂。
+	procPostMessageW.Call(uintptr(t.winHwnd), trayInitMsg, 0, 0)
+}
+
+// addIcon 真正把图标挂进托盘：必须等窗口消息循环跑起来之后调用（见 start 里的 PostMessage）。
+func (t *tray) addIcon() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.winHwnd == 0 {
+		return
+	}
 	if t.icon == 0 {
-		log.Printf("tray: makeTrayIcon returned 0")
+		t.icon = makeTrayIcon()
 	}
 	var nid notifyIconData
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
@@ -165,13 +193,18 @@ func (t *tray) start(winHwnd windows.Handle) {
 	nid.CallbackMsg = trayCallbackMsg
 	nid.HIcon = t.icon
 	copyUTF16(&nid.SzTip, "FreeToken Router")
-	ret, _, errno := procShellNotifyIconW.Call(1, uintptr(unsafe.Pointer(&nid))) // NIM_ADD = 1
-	if ret == 0 {
-		log.Printf("tray: Shell_NotifyIconW NIM_ADD failed, errno=%v hwnd=%v icon=%v", errno, t.winHwnd, t.icon)
-	} else {
-		log.Printf("tray: Shell_NotifyIconW NIM_ADD ok, hwnd=%v icon=%v", t.winHwnd, t.icon)
+	if t.iconAdded {
+		// Explorer 重启后旧条目已失效：先删再重加
+		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+		t.iconAdded = false
 	}
-	t.iconAdded = ret != 0
+	ret, _, errno := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	if ret == 0 {
+		log.Printf("tray: NIM_ADD failed, errno=%v hwnd=%v icon=%v", errno, t.winHwnd, t.icon)
+		return
+	}
+	log.Printf("tray: NIM_ADD ok, hwnd=%v icon=%v", t.winHwnd, t.icon)
+	t.iconAdded = true
 }
 
 // stop 移除托盘图标（幂等：退出路径与菜单退出都会走到）。
@@ -226,11 +259,27 @@ func (t *tray) showMenu() {
 // 关机注销以系统为准）原样交给库的窗口过程。
 func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	switch msg {
-	case 0x0010: // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 隐藏而不是退出
+	case trayInitMsg:
+		// 消息循环已经跑起来了：这时候挂图标才会被 shell 接受
 		if t := currentTray; t != nil {
+			t.addIcon()
+		}
+		return 0
+	case taskbarCreatedMsg:
+		// Explorer 重启：把图标重新挂回去，否则托盘会永远空着
+		if taskbarCreatedMsg != 0 {
+			if t := currentTray; t != nil {
+				t.addIcon()
+			}
+			return 0
+		}
+	case 0x0010: // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 收进托盘而不是退出
+		if t := currentTray; t != nil && t.iconAdded {
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
+		// 托盘图标没挂上：照旧关闭并退出，绝不留一个看不见、也叫不回来的后台进程
+		log.Printf("tray: 托盘图标未挂上，关闭窗口即退出")
 	case trayCallbackMsg:
 		// 托盘回调：单击显示窗口，右键弹菜单
 		if t := currentTray; t != nil {
