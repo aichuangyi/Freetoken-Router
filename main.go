@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,6 +29,30 @@ func cleanupOldBackup() {
 		_ = os.Remove(exe + ".old")
 	}
 }
+
+// isLoopbackHost 判断 Host 头是否指向本机回环（去端口、去 IPv6 方括号）。
+// 只做字符串与 IP 字面量判断，不做 DNS 解析：重绑定攻击用的正是「能解析到 127.0.0.1」的域名，
+// 一旦去解析就等于自己骗自己。
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	// 带方括号的 IPv6 字面量：[::1] 或 [::1]:34567
+	if strings.HasPrefix(h, "[") {
+		if i := strings.Index(h, "]"); i >= 0 {
+			h = h[1:i]
+		}
+	} else if net.ParseIP(h) == nil {
+		// 不是裸 IP 字面量（可能是域名或 IPv4:port）：去掉端口再判断
+		if i := strings.LastIndex(h, ":"); i >= 0 {
+			h = h[:i]
+		}
+	}
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
 func main() {
 	_ = initLogFile()
 
@@ -78,9 +103,22 @@ func main() {
 
 	mux := newMux(srv)
 
+	// Host 头校验（v1.5.3 修2）：只在回环监听时设卡。DNS 重绑定页会把自己的域名解析到
+	// 127.0.0.1，浏览器带着攻击者域名来访问本机服务——校验 Host 必须是本机回环名，挡掉这种场景。
+	// LAN 监听本来就是给外部设备访问的，不加这道卡（否则局域网访问全被 403）。
+	handler := http.Handler(mux)
+	if isLoopbackHost(cfg.Listen) || strings.TrimSpace(cfg.Listen) == "" {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isLoopbackHost(r.Host) {
+				http.Error(w, "forbidden host", http.StatusForbidden)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.Address(),
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 

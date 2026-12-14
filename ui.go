@@ -438,6 +438,21 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		if b, err := json.Marshal(tiers); err == nil {
 			m["family_tiers"] = b
 		}
+		// v1.5.3 修9：模型名 → 族的查找表。界面靠它给每行标族（L3 箭头按「族内 ≥2 支」判定），
+		// 不必再去 /api/status 的 models 里逐个 find；探测不到就不加该字段，前端自然回退。
+		// 含未启用渠道的模型：这张表只用于显示，不参与调度，不按启用状态裁剪。
+		famCfg := s.router.Config()
+		idx := make(map[string]string, 64)
+		for _, ch := range famCfg.Channels {
+			for _, name := range ch.Models {
+				if name != "" {
+					idx[name] = familyOf(name)
+				}
+			}
+		}
+		if b, err := json.Marshal(idx); err == nil {
+			m["family_index"] = b
+		}
 		// 附加本机局域网地址：仅当监听通配地址时才有意义（回环监听下
 		// 局域网访问根本不通，展示假地址是误导）。探测不到就不加该字段。
 		if isWildcardListen(s.router.Config().Listen) {
@@ -499,6 +514,8 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 				writeErrJSON(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			// 归一化成规范族 ID 并去重（v1.5.3 修5）：用户写原始模型名也认，落盘只存规范 ID
+			cfg.ModelPriority = normalizeModelPriority(cfg.ModelPriority)
 		}
 		if cfg.Port <= 0 || cfg.Port > 65535 {
 			writeErrJSON(w, http.StatusBadRequest, "port must be 1-65535")
@@ -537,12 +554,8 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			writeErrJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		data, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			writeErrJSON(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if err := os.WriteFile(configPath(), data, 0644); err != nil {
+		// 原子写（v1.5.3 修3）：先写 config.json.tmp 再 rename，断电不会留下半截配置
+		if err := saveConfigAtomic(&cfg); err != nil {
 			writeErrJSON(w, http.StatusInternalServerError, "write config failed: "+err.Error())
 			return
 		}
@@ -574,6 +587,26 @@ func validateModelPriority(list []string) error {
 		}
 	}
 	return nil
+}
+
+// normalizeModelPriority 把用户提交的条目归一化成规范族 ID 并去重（v1.5.3 修5）。
+// 用户写 deepseek-v4-1 / DeepSeek-V4.1 / deepseek-chat 都该落成同一个规范 ID，
+// 否则下次读取时排序表里对不上 familyOf 的结果，用户排的顺序等于白排。
+// 用 familyOf 而不是 resolveFamily(rawFamilyKey(...))：后者对 -chat 这类别名会落成另一个键
+// （deepseek），与路由实际比较的族 ID 不一致。
+// 4000 条与 64 rune 的上限校验在前（对原始字符串），归一化在后——归一化只会让列表变短。
+func normalizeModelPriority(list []string) []string {
+	out := make([]string, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, f := range list {
+		fam := familyOf(strings.TrimSpace(f))
+		if fam == "" || seen[fam] {
+			continue
+		}
+		seen[fam] = true
+		out = append(out, fam)
+	}
+	return out
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

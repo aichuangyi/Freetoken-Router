@@ -616,12 +616,15 @@ function knownFamilies() {
   return new Set(state.priority || []);
 }
 
-// 族 → 模型名：读 /api/status 的 models[].family（后端归一化结果），
-// 前端不自己实现归一化；状态还没加载时退化为模型名本身。
+// 族 → 模型名：先查 GET /api/config 的 family_index（后端归一化结果，含未启用渠道），
+// 再退化为 /api/status 的 models[].family；两边都没有就返回 ''——
+// 未知模型不拿模型名冒充族，否则每支模型各自成族，L3 箭头和族内计数全会算错。
 function familyOf(model) {
+  const idx = state.config && state.config.family_index;
+  if (idx && Object.prototype.hasOwnProperty.call(idx, model)) return idx[model] || '';
   const s = (state.status && state.status.models) || [];
   const hit = s.find((x) => x.name === model);
-  return hit ? hit.family : model;
+  return (hit && hit.family) || '';
 }
 
 // 档位徽标：family_tiers 由 GET /api/config 附加（§7.3），探测不到就不显示
@@ -718,10 +721,12 @@ function moveFamily(i, dir) {
 // 保存沿用 configPayload 的 models，服务端不排序、不去重。
 // 只和「最近的同族模型」交换：跨族的相对位置不影响调度（族顺序说了算），
 // 跳过它们能让一次点击就看到实际效果，也不会打乱其它族的书写顺序。
+// 族未知（familyOf 返回 ''）就没有「同族」可言，箭头也不该能点。
 function moveModel(ch, idx, dir) {
   const arr = ch.models;
   if (idx < 0 || idx >= arr.length) return;
   const fam = familyOf(arr[idx]);
+  if (!fam) return;
   let j = idx + dir;
   while (j >= 0 && j < arr.length && familyOf(arr[j]) !== fam) j += dir;
   if (j < 0 || j >= arr.length) return;
@@ -808,16 +813,21 @@ function renderProviderDetail() {
   const models = (ch.models || []).slice();
   // L3 只在「同一渠道里同族有多个模型」时才影响调用顺序：按这个条件决定要不要渲染 ▲▼。
   // 每个族只有一支的渠道，这些模型的先后完全由「模型优先级」的族顺序决定，摆箭头只会误导。
+  // 未知族（familyOf 返回 ''）不参与计数：两支持模型的族 ID 都未知，不代表它们同族。
   const fams = models.map((m) => familyOf(m));
   const famCount = {};
-  fams.forEach((f) => { famCount[f] = (famCount[f] || 0) + 1; });
+  fams.forEach((f) => {
+    if (f) famCount[f] = (famCount[f] || 0) + 1;
+  });
   const famNeighbor = (from, dir) => {
+    const fam = fams[from];
+    if (!fam) return false;
     for (let k = from + dir; k >= 0 && k < fams.length; k += dir) {
-      if (fams[k] === fams[from]) return true;
+      if (fams[k] === fam) return true;
     }
     return false;
   };
-  const anyMultiFam = fams.some((f) => famCount[f] > 1);
+  const anyMultiFam = fams.some((f) => f && famCount[f] > 1);
   const stats = (state.status && state.status.models) || [];
   const rows = models.map((m, si) => {
     const s = stats.find((x) => x.name === m) || {};
@@ -831,7 +841,7 @@ function renderProviderDetail() {
       <td class="mono">${esc(m)}</td>
       <td>${s.reqs || 0}</td>
       <td>${st}</td>
-      <td class="pv-moves">${famCount[fams[si]] > 1 ? `
+      <td class="pv-moves">${fams[si] && famCount[fams[si]] > 1 ? `
         <button type="button" class="small pv-mup${famNeighbor(si, -1) ? '' : ' dis'}" data-idx="${si}" title="${t('providers.moveUp')}" aria-label="${t('providers.moveUp')}">▲</button>
         <button type="button" class="small pv-mdown${famNeighbor(si, 1) ? '' : ' dis'}" data-idx="${si}" title="${t('providers.moveDown')}" aria-label="${t('providers.moveDown')}">▼</button>` : ''}</td>
       <td><button class="small danger pv-mdel" data-model="${esc(m)}">${t('providers.removeModel')}</button></td>
@@ -1252,16 +1262,16 @@ function isLoopbackListen(listen) {
   return !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
 }
 
-// 8 位大小写字母 + 数字：crypto.getRandomValues 不可用时退回 Math.random
+// 12 位大小写字母 + 数字：crypto.getRandomValues 不可用时退回 Math.random
 function randomToken() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let out = '';
-  const buf = new Uint32Array(8);
+  const buf = new Uint32Array(12);
   if (window.crypto && crypto.getRandomValues) {
     crypto.getRandomValues(buf);
-    for (let i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
+    for (let i = 0; i < 12; i++) out += chars[buf[i] % chars.length];
   } else {
-    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
 }

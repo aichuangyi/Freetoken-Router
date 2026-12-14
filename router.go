@@ -151,6 +151,11 @@ func (r *Router) ReloadNow() error {
 	if err != nil {
 		return err
 	}
+	// 暴露面检查（v1.5.3 修1）：界面的保存路径在 ui.go 里查过一次，但外部手改 config.json
+	// 走这条路以前会绕过——把 listen 改成 0.0.0.0 再清掉 auth_token 就免检生效了。
+	if err := cfg.checkExposure(); err != nil {
+		return err
+	}
 	fi, err := os.Stat(r.cfgPath)
 	var mt time.Time
 	if err == nil {
@@ -246,10 +251,9 @@ func (r *Router) selectModel(req *ChatRequest, sessKey string, strong bool) []Ca
 		return nil
 	}
 
-	if reordered := splitCooledFamilies(all, cooled); reordered != nil {
-		all = reordered
-	}
-	// 粘性重排：命中族整块提前（族内仍按 L2/L3），置顶前三免疫
+	// 粘性重排：命中族整块提前（族内仍按 L2/L3），置顶前三免疫。
+	// 必须排在族冷却之前（v1.5.3 修10）：反过来的话粘性会把冷却族提回队首，冷却等于白做——
+	// 先保证粘性命中，再把冷却族挪尾，冷却优先级更高。
 	if sessKey != "" {
 		stickyTTLNow := stickyWeakTTL
 		if strong {
@@ -260,6 +264,10 @@ func (r *Router) selectModel(req *ChatRequest, sessKey string, strong bool) []Ca
 				all = reordered
 			}
 		}
+	}
+	// 族级冷却：把整族候选挪到末尾（一个都不删——删了整族会让普通对话直接 503）
+	if reordered := splitCooledFamilies(all, cooled); reordered != nil {
+		all = reordered
 	}
 	return all
 }
@@ -368,10 +376,9 @@ func (r *Router) priorityDisplayList() []string {
 	return r.priorityListWith(true)
 }
 
-func (r *Router) priorityListWith(displayOrder bool) []string {
-	r.mu.RLock()
-	cfg := r.cfg
-	user := append([]string(nil), cfg.ModelPriority...)
+// availableFamilies 统计「族 → 提供它的启用渠道数」：同一渠道里同族多个模型只算一个渠道。
+// 抽成独立函数（v1.5.3）：缓存命中时不必再为一次查表遍历全部渠道。
+func availableFamilies(cfg *Config) map[string]int {
 	available := make(map[string]int, 32)
 	for ci := range cfg.Channels {
 		ch := &cfg.Channels[ci]
@@ -382,30 +389,42 @@ func (r *Router) priorityListWith(displayOrder bool) []string {
 		for _, m := range ch.Models {
 			fam := familyOf(m)
 			if seen[fam] {
-				continue // 同一渠道里同族多个模型只算一个渠道
+				continue
 			}
 			seen[fam] = true
 			available[fam]++
 		}
 	}
+	return available
+}
+
+// priorityListWith 按「配置指针 + 用户列表」缓存：命中缓存直接返回，未命中才算渠道族。
+// 以前是先遍历全部渠道建 map 再查缓存，缓存形同虚设（v1.5.3 修8）。
+func (r *Router) priorityListWith(displayOrder bool) []string {
+	r.mu.RLock()
+	cfg := r.cfg
+	user := append([]string(nil), cfg.ModelPriority...)
 	r.mu.RUnlock()
 
 	key := strings.Join(user, "\x1f")
 	r.prioMu.Lock()
 	if r.prioCfg == cfg && r.prioUser == key {
-		if displayOrder {
-			if r.prioDisplayCache != nil {
-				cached := r.prioDisplayCache
-				r.prioMu.Unlock()
-				return cached
-			}
-		} else if r.prioCache != nil {
+		if displayOrder && r.prioDisplayCache != nil {
+			cached := r.prioDisplayCache
+			r.prioMu.Unlock()
+			return cached
+		}
+		if !displayOrder && r.prioCache != nil {
 			cached := r.prioCache
 			r.prioMu.Unlock()
 			return cached
 		}
 	}
-	merged := mergePriorityList(user, available, displayOrder)
+	r.prioMu.Unlock()
+
+	merged := mergePriorityList(user, availableFamilies(cfg), displayOrder)
+
+	r.prioMu.Lock()
 	if displayOrder {
 		r.prioDisplayCache = merged
 	} else {

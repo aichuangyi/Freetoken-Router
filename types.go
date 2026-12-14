@@ -21,7 +21,8 @@ type Config struct {
 	// ModelPriority 用户自定义的「模型族」顺序（v1.5.0）：从上到下即调用顺序，
 	// 同名模型跨服务商一起排（L1）；空 = 用内置能力档位表。
 	// 保存语义是三态：键缺失 = 保留旧值，null/[] = 恢复默认，有值 = 整体覆盖。
-	ModelPriority []string     `json:"model_priority,omitempty"`
+	// 不加 omitempty：三态要靠「键在但为 null/[]」表达，省略掉就退回「保留旧值」了。
+	ModelPriority []string     `json:"model_priority"`
 	Channels      []Channel    `json:"channels"`
 	Probe         *ProbeConfig `json:"probe,omitempty"` // 可选：启动体检探针
 }

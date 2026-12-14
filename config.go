@@ -126,6 +126,25 @@ func saveStatsAtomic(sf *StatsFile) error {
 	return os.Rename(tmp, statsPath())
 }
 
+// saveConfigAtomic 先写临时文件再 rename：断电/崩溃不会留下半截 config.json。
+// 半截配置文件比没有更糟——下次启动直接读失败、拒绝运行，用户只能重新下载。
+func saveConfigAtomic(cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := configPath()
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // checkExposure 监听非回环地址时的暴露面检查：
 // auth_token 管客户端面（/v1/*），admin_token 只管管理面（/api/*）——
 // admin_token 顶替不了 auth_token，否则同网段任何人都能无声消耗额度。

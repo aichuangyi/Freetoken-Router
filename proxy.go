@@ -31,6 +31,18 @@ const (
 	familyCoolDuration    = 2 * time.Minute  // 族级冷却：整族候选全 429 时把该族排到最后 2 分钟
 )
 
+// familyTryBudget 单次请求里某个族允许尝试的候选上限：min(该族候选数, maxPerFamily)。
+// 族候选数为 0 时预算也是 0（没有可试的），负数按 0 处理，别让它变成"已试满"。
+func familyTryBudget(total int) int {
+	if total <= 0 {
+		return 0
+	}
+	if total > maxPerFamily {
+		return maxPerFamily
+	}
+	return total
+}
+
 // familyStat 一次请求内的族级尝试统计（v1.5.0 族级冷却用）
 type familyStat struct {
 	total  int // 候选列表里该族共有几个候选
@@ -47,10 +59,7 @@ func (s *Server) coolExhaustedFamilies(stats map[string]*familyStat) {
 		if fam == "" || st.tried == 0 || st.got429 < st.tried {
 			continue
 		}
-		want := st.total
-		if want > maxPerFamily {
-			want = maxPerFamily
-		}
+		want := familyTryBudget(st.total)
 		if st.tried < want {
 			continue
 		}

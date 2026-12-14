@@ -27,8 +27,17 @@ type familyDef struct {
 	Aliases []string // 额外别名（rawFamilyKey 形式），启动时并入 familyAliases
 }
 
-// defaultFamilies 内置默认档位表：按综合能力粗分四档。
+// defaultFamilies 内置默认档位表：按综合能力粗分三档（外加一个不参与自动链的 3 档）。
 // 它只是默认建议值，不是权威排名；用户可在模型页整体覆盖（ModelPriority）。
+//
+// 档位口径（v1.5.3 修11，写在表前面免得以后又靠猜）：
+//   - 0 旗舰：强推理、长上下文、tools 完整，优先给难的活；
+//   - 1 主力：日常通用，能力与速度平衡，旗舰挂了就落到这里；
+//   - 2 轻量：快、便宜，短任务首选，也是自动降级链的最后一档；
+//   - 3 非对话（tierNonChat）：嵌入/重排/语音/OCR 这类，不进自动降级链——
+//     自动路由绝不会挑它们，但客户端直接点名调用时照常可用。
+//
+// 0/1/2 三档即自动链的顺序，档内按 Order 兜底；未收录的族是 tierUnknown(9)，垫在最后。
 var defaultFamilies = []familyDef{
 	// 0 档：旗舰，强推理、长上下文、tools 完整
 	{ID: "deepseek-4.1", Tier: 0, Order: 0, Aliases: []string{"deepseek-v4-1", "deepseek-4-1", "ds-v4", "deepseek-v4-1-20250929"}},
