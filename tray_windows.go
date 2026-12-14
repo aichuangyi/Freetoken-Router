@@ -33,9 +33,9 @@ var (
 	procCallWindowProcW     = windows.NewLazySystemDLL("user32.dll").NewProc("CallWindowProcW")
 	procGetWindowLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("SetWindowLongPtrW")
-	procCreatePopupMenuW    = windows.NewLazySystemDLL("user32.dll").NewProc("CreatePopupMenuW")
+	procCreatePopupMenu     = windows.NewLazySystemDLL("user32.dll").NewProc("CreatePopupMenu") // 真名无 W 后缀
 	procAppendMenuW         = windows.NewLazySystemDLL("user32.dll").NewProc("AppendMenuW")
-	procTrackPopupMenu      = windows.NewLazySystemDLL("user32.dll").NewProc("TrackPopupMenuW")
+	procTrackPopupMenuEx    = windows.NewLazySystemDLL("user32.dll").NewProc("TrackPopupMenuEx") // user32 只导出 TrackPopupMenu / TrackPopupMenuEx，没有 A/W 后缀
 	procDestroyMenu         = windows.NewLazySystemDLL("user32.dll").NewProc("DestroyMenu")
 	procPostMessageW        = windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
 	procGetCursorPos        = windows.NewLazySystemDLL("user32.dll").NewProc("GetCursorPos")
@@ -243,26 +243,47 @@ func (t *tray) showWindow() {
 // showMenu 右键菜单：打开窗口 / 退出。TrackPopupMenu 要求调用前激活窗口、
 // 调用后补一条 WM_NULL，否则菜单点不消失（Windows 的老毛病）。
 func (t *tray) showMenu() {
-	menu, _, _ := procCreatePopupMenuW.Call()
+	menu, _, _ := procCreatePopupMenu.Call()
+	if menu == 0 {
+		log.Printf("tray: CreatePopupMenu 失败，右键菜单跳过")
+		return
+	}
 	showLabel, _ := windows.UTF16PtrFromString("打开窗口")
 	quitLabel, _ := windows.UTF16PtrFromString("退出")
-	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdShowWindow, uintptr(unsafe.Pointer(showLabel)))
-	procAppendMenuW.Call(uintptr(menu), mfString, trayCmdQuit, uintptr(unsafe.Pointer(quitLabel)))
+	procAppendMenuW.Call(menu, mfString, trayCmdShowWindow, uintptr(unsafe.Pointer(showLabel)))
+	procAppendMenuW.Call(menu, mfString, trayCmdQuit, uintptr(unsafe.Pointer(quitLabel)))
+	// 弹出前必须激活窗口，否则菜单不会自动消失（TrackPopupMenu 的老要求）
 	procSetForegroundWindow.Call(uintptr(t.winHwnd))
-	// v1.5.3 修复：菜单必须弹在鼠标位置。TrackPopupMenu 的坐标参数是屏幕坐标，
-	// 原来硬传 0,0 → 菜单弹在屏幕左上角，用户根本看不到（表现为「右键没反应」）。
+	// v1.5.4 修复（右键一按就退出的真凶）：原来调的是 user32!TrackPopupMenuW，而 user32 根本没有
+	// 这个导出名（只有 TrackPopupMenu / TrackPopupMenuEx，无 A/W 后缀）。LazyProc.Call 找不到过程
+	// 会 panic，panic 又发生在窗口回调里 → GUI 进程无声消失，用户只看到「右键一按程序就退了」。
+	// 现在改用确实存在的 TrackPopupMenuEx。注意两者参数个数不同：
+	//   TrackPopupMenu   (hMenu, uFlags, x, y, nReserved, hWnd, prcRect)  —— 7 个
+	//   TrackPopupMenuEx (hMenu, uFlags, x, y, hWnd, lptpm)              —— 6 个
+	// 参数错位会把非 0 的 nReserved / 野指针 prcRect 递进去，同样会崩，绝不能混用。
+	// 坐标是屏幕坐标：从鼠标位置弹，用户才看得见（原来硬传 0,0 → 弹在屏幕左上角）。
+	const (
+		tpmFlags      = tpmReturnCmd | tpmRightButton
+		fallbackMenuX = 640
+		fallbackMenuY = 360
+	)
 	var pt point
 	var cmd uintptr
 	if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); ok != 0 {
-		cmd, _, _ = procTrackPopupMenu.Call(
-			uintptr(menu), tpmReturnCmd|tpmRightButton, uintptr(pt.X), uintptr(pt.Y), uintptr(t.winHwnd), 0)
+		cmd, _, _ = procTrackPopupMenuEx.Call(
+			menu, tpmFlags, uintptr(int64(pt.X)), uintptr(int64(pt.Y)), uintptr(t.winHwnd), 0)
 	} else {
 		// GetCursorPos 失败（极少见）：退回屏幕中央，至少菜单可见
-		cmd, _, _ = procTrackPopupMenu.Call(
-			uintptr(menu), tpmReturnCmd|tpmRightButton, 640, 360, uintptr(t.winHwnd), 0)
+		cmd, _, _ = procTrackPopupMenuEx.Call(
+			menu, tpmFlags, fallbackMenuX, fallbackMenuY, uintptr(t.winHwnd), 0)
 	}
-	procDestroyMenu.Call(uintptr(menu))
-	procPostMessageW.Call(uintptr(t.winHwnd), 0x0000, 0, 0) // WM_NULL
+	if cmd == 0 {
+		log.Printf("tray: TrackPopupMenuEx 没有返回命令（menu=%v pos=%d,%d）", menu, pt.X, pt.Y)
+	} else {
+		log.Printf("tray: 菜单选择 cmd=%v", cmd)
+	}
+	procDestroyMenu.Call(menu)
+	procPostMessageW.Call(uintptr(t.winHwnd), 0x0000, 0, 0) // WM_NULL：让菜单彻底消失
 	switch cmd {
 	case trayCmdShowWindow:
 		t.showWindow()
@@ -275,6 +296,22 @@ func (t *tray) showMenu() {
 // 处理托盘回调消息（单击/右键），其余消息（含 WM_QUERYENDSESSION/WM_ENDSESSION——
 // 关机注销以系统为准）原样交给库的窗口过程。
 func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+	// 兜底：回调里任何 panic 都会把整个网关从消息循环线程带走。GUI 子系统没有控制台，
+	// 用户只会看到「程序自己退了」（v1.5.3 的「右键一按就退出」就是这么死的）。
+	// 托盘出问题最多是菜单/图标不好用，绝不值得连服务一起死——记一笔日志，继续跑。
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("tray: 子类过程 panic 已拦截: %v (msg=0x%x)", r, msg)
+		}
+	}()
+	// Explorer 重启广播。注意 taskbarCreatedMsg 注册失败时是 0，而 0 正好是 WM_NULL，
+	// 若写成 switch 的 case 就会把每条 WM_NULL 都当成「托盘重建」去重挂图标，必须先判非 0。
+	if taskbarCreatedMsg != 0 && msg == taskbarCreatedMsg {
+		if t := currentTray; t != nil {
+			t.addIcon()
+		}
+		return 0
+	}
 	switch msg {
 	case trayInitMsg:
 		// 消息循环已经跑起来了：这时候挂图标才会被 shell 接受
@@ -282,14 +319,6 @@ func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			t.addIcon()
 		}
 		return 0
-	case taskbarCreatedMsg:
-		// Explorer 重启：把图标重新挂回去，否则托盘会永远空着
-		if taskbarCreatedMsg != 0 {
-			if t := currentTray; t != nil {
-				t.addIcon()
-			}
-			return 0
-		}
 	case 0x0010: // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 收进托盘而不是退出
 		if t := currentTray; t != nil && t.iconAdded {
 			procShowWindow.Call(hwnd, swHide)

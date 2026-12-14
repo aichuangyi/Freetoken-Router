@@ -6,6 +6,15 @@
 
 ---
 
+## v1.5.4
+
+- **修复：托盘图标右键一按程序就消失**：右键菜单调的是 `user32!TrackPopupMenuW`，而 user32 根本不导出这个名字（只有 `TrackPopupMenu` / `TrackPopupMenuEx`，无 A/W 后缀）。`LazyProc.Call` 找不到过程会 panic，panic 又发生在窗口回调里，GUI 进程没有任何控制台，于是表现为「右下角右键一按，程序自己就退了」。现在改用确实存在的 `TrackPopupMenuEx`。
+- **注意参数个数不同**：`TrackPopupMenu` 是 7 个参数（含 `nReserved`+`prcRect`），`TrackPopupMenuEx` 是 6 个。混用会把非 0 的 `nReserved` / 野指针递进去，同样崩，所以两个 API 不能互相顶替。
+- **修复：右键菜单弹在屏幕左上角**：原来坐标硬传 `0,0`，现在用 `GetCursorPos` 取真实光标屏幕坐标，菜单弹在鼠标处（取不到时退回屏幕中部的兜底坐标）。
+- **修复：托盘出问题不再连带杀掉网关**：窗口子类过程加了 `recover()`，托盘回调里任何 panic 只记一笔日志（`tray: 子类过程 panic 已拦截: ... (msg=0x...)`）然后继续跑，服务不跟着死。
+- **修复：`TaskbarCreated` 与 `WM_NULL` 撞车**：注册失败时消息 id 是 `0`，正好等于 `WM_NULL`，写在 `switch` 的 `case` 里会把每条 `WM_NULL` 都当成「Explorer 重启了」去重挂图标。改成先判非 0。
+- **新增：`tray_proc_test.go`**：对托盘用到的 18 个 `user32`/`shell32` 导出名逐个 `Find()`，「名字拼错 → 回调 panic → 进程无声消失」这一整类问题现在编译期测得到。
+
 ## v1.5.3
 
 - **修复：配置文件保存不是原子的**：写 `config.json` 改成先写 `config.json.tmp` 再 rename，写盘途中断电/崩溃不会再留下半截配置（半截 JSON 下次启动直接读不出来，等于配置全丢）。
