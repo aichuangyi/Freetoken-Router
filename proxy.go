@@ -95,9 +95,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErrJSON(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.authorized(r) {
+	// 与 /v1/models 同一策略：本机（桌面窗口、本机客户端）免口令——口令是给
+	// 局域网/远程客户端准备的；远程来源仍然必须带 auth_token，否则同网段任何人都能无声消耗额度。
+	if !isLoopback(r) && !s.authorized(r) {
 		s.router.countClient(false)
-		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
+		// 401 的含义是「key 不对」，客户端一般把这句原样显示给用户，而用户不知道该去哪儿
+		// 找正确的 key。把下一步写进错误体：本程序「概览 → 客户端入口」卡片上就有。
+		log.Printf("[chat] 401 来源=%s 带了 Authorization=%v（口令不匹配）", r.RemoteAddr, r.Header.Get("Authorization") != "")
+		writeErrJSON(w, http.StatusUnauthorized, "invalid api key：请从本程序「概览 → 客户端入口」复制密钥，或在设置里关闭鉴权")
 		return
 	}
 	s.router.maybeReload()
@@ -830,7 +835,12 @@ func isLoopback(r *http.Request) bool {
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	// 模型清单不含任何密钥信息，而客户端「拉取模型列表」这一步经常不带 Authorization
+	// （或者还留着已经改掉的旧口令）。这里一 401，用户在自己客户端里看到的只是
+	// 「列不出模型」，完全联想不到真正要改的是聊天用的 key —— 于是同一个报错反复出现。
+	// 本机（桌面窗口、本机客户端）直接放行；远程仍然必须带口令。
+	if !isLoopback(r) && !s.authorized(r) {
+		log.Printf("[models] 401 来源=%s 带了 Authorization=%v（口令不匹配）", r.RemoteAddr, r.Header.Get("Authorization") != "")
 		writeErrJSON(w, http.StatusUnauthorized, "invalid api key")
 		return
 	}

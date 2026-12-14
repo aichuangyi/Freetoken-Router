@@ -215,7 +215,9 @@ func TestClientErrorNotRetried(t *testing.T) {
 	}
 }
 
-// P2：auth_token 开启后必须校验
+// P2：auth_token 开启后远程来源必须校验；本机（127.0.0.1）免口令（v1.5.6 策略）。
+// httptest 服务器对客户端来说就是本机回环：不带口令的请求同样放行。
+// 远程来源没带/带错口令的 401 由 TestChatLoopbackBypassesAuth 钉住。
 func TestAuthToken(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -228,8 +230,8 @@ func TestAuthToken(t *testing.T) {
 	ts, _ := newTestServer(t, cfg)
 
 	code, _ := postChat(t, ts, `{"model":"m1","messages":[]}`)
-	if code != http.StatusUnauthorized {
-		t.Fatalf("no token: status = %d, want 401", code)
+	if code != http.StatusOK {
+		t.Fatalf("no token（本机）: status = %d, want 200", code)
 	}
 
 	req, _ := http.NewRequest(http.MethodPost, ts.URL, strings.NewReader(`{"model":"m1","messages":[]}`))
