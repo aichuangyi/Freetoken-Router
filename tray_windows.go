@@ -64,6 +64,11 @@ const (
 	trayInitMsg       = wmUserBase + 0x501 // 消息循环起来后再挂图标（线程没有消息泵时 shell 会拒绝 NIM_ADD）
 	nimAdd            = 0                  // Shell_NotifyIconW 的 NIM_ADD=0（NIM_MODIFY 才是 1）
 	nimDelete         = 2                  // Shell_NotifyIconW 的 NIM_DELETE
+	// v1.5.5：升级进行中的窗口守卫。这几个消息平时交给库/系统处理，
+	// 只在升级应用期间拦下——否则用户随手关窗口就等于把替换过程拦腰截断。
+	wmClose           = 0x0010 // WM_CLOSE：× / Alt+F4 / 任务栏关闭
+	wmQueryEndSession = 0x0011 // WM_QUERYENDSESSION：注销/关机前询问，返回 0 = 不同意
+	wmEndSession      = 0x0016 // WM_ENDSESSION：系统已经决定结束会话
 )
 
 // POINT 对应 winuser.h 的 POINTL（GetCursorPos 出参，托盘菜单要弹在鼠标处）
@@ -288,13 +293,19 @@ func (t *tray) showMenu() {
 	case trayCmdShowWindow:
 		t.showWindow()
 	case trayCmdQuit:
+		// 升级中退出＝把下载/替换/重启拦腰截断（文件可能已经换掉一半）。
+		// 这里明确告诉用户为什么点不动，而不是静默忽略。
+		if updateInProgress() {
+			log.Printf("tray: 升级进行中，忽略退出菜单")
+			warnUpdating()
+			return
+		}
 		t.quit()
 	}
 }
 
-// traySubclassProc 主窗口子类过程：吞掉 WM_CLOSE（改为隐藏到托盘），
-// 处理托盘回调消息（单击/右键），其余消息（含 WM_QUERYENDSESSION/WM_ENDSESSION——
-// 关机注销以系统为准）原样交给库的窗口过程。
+// traySubclassProc 主窗口子类过程：最先处理「升级应用期间」的守卫（拒绝关窗口、拒绝注销/关机），
+// 其次吞掉 WM_CLOSE（改为隐藏到托盘）、处理托盘回调消息，其余消息原样交给库的窗口过程。
 func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	// 兜底：回调里任何 panic 都会把整个网关从消息循环线程带走。GUI 子系统没有控制台，
 	// 用户只会看到「程序自己退了」（v1.5.3 的「右键一按就退出」就是这么死的）。
@@ -319,13 +330,28 @@ func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			t.addIcon()
 		}
 		return 0
-	case 0x0010: // WM_CLOSE：× / Alt+F4 / 任务栏关闭 → 收进托盘而不是退出
+	case wmClose: // × / Alt+F4 / 任务栏关闭 → 收进托盘而不是退出
+		if updateInProgress() {
+			// 升级正在后台应用（下载 → 替换程序文件 → 起新进程 → 旧进程退出）：此刻关窗口
+			// 就是把替换拦腰截断，可能留下「文件换了、新进程没起来」的半截状态。
+			// 界面此时也铺着「正在升级」遮罩，这里再兜一层——用户还能从任务栏/Alt+F4 绕过去。
+			log.Printf("tray: 升级进行中，忽略关闭窗口")
+			return 0
+		}
 		if t := currentTray; t != nil && t.iconAdded {
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
 		// 托盘图标没挂上：照旧关闭并退出，绝不留一个看不见、也叫不回来的后台进程
 		log.Printf("tray: 托盘图标未挂上，关闭窗口即退出")
+	case wmQueryEndSession, wmEndSession:
+		// 注销 / 关机：平时以系统为准（原样交出去），升级期间不同意——
+		// WM_QUERYENDSESSION 返回 0 表示「现在别关」，Windows 会提示用户稍后再试。
+		// 让更新在几十秒的应用窗口里被关机打断，比让用户多等一会儿更糟。
+		if updateInProgress() {
+			log.Printf("tray: 升级进行中，拒绝结束会话（msg=0x%x）", msg)
+			return 0
+		}
 	case trayCallbackMsg:
 		// 托盘回调：单击显示窗口，右键弹菜单
 		if t := currentTray; t != nil {
@@ -344,6 +370,27 @@ func traySubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wparam, lparam)
 	return r
+}
+
+// updateInProgress 升级是否正在应用（下载 / 解压 / 替换 / 等新进程就绪）。
+// 抽成一层：窗口回调与托盘菜单都要问，测试也能直接验（不必碰真实窗口过程）。
+func updateInProgress() bool {
+	if globalUpdater == nil {
+		return false
+	}
+	return globalUpdater.Applying()
+}
+
+// warnUpdating 升级中用户点了托盘「退出」：说清为什么点不动，而不是静默忽略。
+// MessageBoxW 会阻塞窗口消息循环，但升级跑在独立 goroutine 里，不受影响。
+func warnUpdating() {
+	t, _ := windows.UTF16PtrFromString("正在升级")
+	m, _ := windows.UTF16PtrFromString("更新正在应用（下载并替换程序文件），此时退出会打断升级。\n\n请稍候：完成后窗口会自动用新版本重启。")
+	const (
+		mbOK       = 0x00000000
+		mbIconInfo = 0x00000040
+	)
+	_, _, _ = procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), mbOK|mbIconInfo)
 }
 
 var currentTray *tray // 消息循环线程内读写，不需要锁

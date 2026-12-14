@@ -81,6 +81,11 @@ const I18N = {
     'update.checking': '正在检查…', 'update.upToDate': '已是最新',
     'update.now': '立即更新', 'update.applying': '正在下载并替换，完成后窗口会自动重启',
     'update.failed': '更新失败：',
+    'update.lockTitle': '正在升级，请稍候…',
+    'update.lockHint': '正在下载并替换程序文件，完成后窗口会自动用新版本重启。这期间请勿关闭窗口或退出程序。',
+    'update.lockFailedTitle': '升级没有完成',
+    'update.lockFailedHint': '程序文件没有被替换，当前仍在旧版本上运行，可以继续使用。',
+    'update.lockClose': '知道了',
     'settings.tokenGen': '生成', 'settings.tokenPh': '点击生成令牌',
     'settings.channels': '服务商', 'settings.addChannel': '+ 添加服务商',
     'settings.save': '保存', 'settings.saved': '已保存并热重载', 'settings.saveFailed': '保存失败：', 'settings.tokenStale': '本机令牌已过期，正在自动重新加载…',
@@ -213,6 +218,11 @@ const I18N = {
     'update.checking': 'Checking…', 'update.upToDate': 'Up to date',
     'update.now': 'Update now', 'update.applying': 'Downloading and replacing — the window restarts by itself',
     'update.failed': 'Update failed: ',
+    'update.lockTitle': 'Updating — please wait…',
+    'update.lockHint': 'Downloading and replacing the program files. The window restarts by itself when it is done — please do not close it or quit the app meanwhile.',
+    'update.lockFailedTitle': 'The update did not finish',
+    'update.lockFailedHint': 'The program files were not replaced, so you are still running the previous version and can keep using it.',
+    'update.lockClose': 'OK',
     'settings.save': 'Save', 'settings.saved': 'Saved and reloaded', 'settings.saveFailed': 'Save failed: ', 'settings.tokenStale': 'Local token expired; reloading…',
     'settings.delete': 'Delete', 'settings.name': 'Name', 'settings.baseUrl': 'Base URL',
     'settings.apiKeys': 'API Keys', 'settings.models': 'Models (comma separated)',
@@ -355,6 +365,8 @@ function applyLanguage(next) {
   if (!resultTouched) $('testResult').textContent = t('chat.waiting');
   if (state.status) renderStatus(state.status);
   if (state.config) renderClientEntry();
+  // 遮罩文案是脚本写的（失败态换标题/正文），切换语言后要重刷一次
+  if (document.getElementById('updLock')) applyUpdateLockText();
   $('cfgLanguage').value = lang;
   // 快捷切语言按钮的选中态与当前语言保持一致
   document.querySelectorAll('[data-lang-set]').forEach((b) => {
@@ -407,30 +419,66 @@ function renderUpdate(st) {
   }
 }
 
+/* ---- 升级遮罩（v1.5.5）：升级应用期间整窗不可操作 ---- */
+
+// updApplySeen 用来区分两种 error：只是「检查更新」失败（网络问题，不该盖遮罩），
+// 和「升级本身」失败（用户点过确定，必须让他看见为什么没升上去）。
+let updApplySeen = false;
+let updLockSt = { applying: false, error: '' };
+
+function applyUpdateLockText() {
+  const failed = !!updLockSt.error;
+  $('updLockTitle').textContent = t(failed ? 'update.lockFailedTitle' : 'update.lockTitle');
+  $('updLockText').textContent = t(failed ? 'update.lockFailedHint' : 'update.lockHint');
+  const errBox = $('updLockErr');
+  errBox.textContent = failed ? updLockSt.error : '';
+  errBox.classList.toggle('hidden', !failed);
+  $('updLockClose').classList.toggle('hidden', !failed);
+}
+
+// 遮罩跟着 applying 走：升级中盖住整窗（点不到任何按钮），结束后收起；
+// 失败则停在遮罩上说明原因，而不是「点了确定，界面什么变化都没有」。
+function renderUpdateLock(st) {
+  const el = $('updLock');
+  if (!el) return;
+  if (st.applying) updApplySeen = true;
+  const failed = updApplySeen && !st.applying && !!st.error;
+  if (!st.applying && !failed) {
+    el.classList.add('hidden');
+    el.classList.remove('is-err');
+    updApplySeen = false;
+    updLockSt = { applying: false, error: '' };
+    return;
+  }
+  updLockSt = { applying: !!st.applying, error: failed ? String(st.error || '') : '' };
+  el.classList.remove('hidden');
+  el.classList.toggle('is-err', failed);
+  applyUpdateLockText();
+}
+
+// 「知道了」：收起失败遮罩（失败时程序仍在旧版本上正常跑，用户随时可以继续用）
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('updLockClose');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    updApplySeen = false;
+    updLockSt = { applying: false, error: '' };
+    const el = $('updLock');
+    if (el) {
+      el.classList.add('hidden');
+      el.classList.remove('is-err');
+    }
+  });
+});
+
 // GET /api/update：本机免口令；force=1 才真的去 GitHub 问（服务端 1 分钟内复用结果）
 async function loadUpdate(force) {
   try {
     const st = await api('/api/update' + (force ? '?force=1' : ''));
     renderUpdate(st);
-    if (st.applying) pollUpdate();
+    renderUpdateLock(st);
   } catch (e) {
     $('upMsg').innerHTML = `<span class="badge err">${esc(t('update.failed') + e.message)}</span>`;
-  }
-}
-
-// 更新中每 1.5 秒问一次状态：成功后旧进程退出（页面连不上是正常的），
-// 失败则把错误摆出来，不假装成功。
-async function pollUpdate() {
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 1500));
-    let st;
-    try {
-      st = await api('/api/update');
-    } catch (e) {
-      return; // 进程在重启：连接断开就停，别把「更新中」变成报错
-    }
-    renderUpdate(st);
-    if (!st.applying) return;
   }
 }
 
@@ -1563,7 +1611,10 @@ $('upCheck').addEventListener('click', () => loadUpdate(true));
 $('upNow').addEventListener('click', async () => {
   try {
     await api('/api/update', { method: 'POST' });
-    loadUpdate(false); // 服务端进入 applying，界面随即显示「更新中」
+    // 立刻盖遮罩：不等后台轮询的下一拍（用户刚点完「立即更新」就该看到反馈）
+    updApplySeen = true;
+    renderUpdateLock({ applying: true });
+    loadUpdate(false); // 服务端已进入 applying，界面随即显示「更新中」
   } catch (e) {
     $('upMsg').innerHTML = `<span class="badge err">${esc(t('update.failed') + e.message)}</span>`;
   }
@@ -1600,3 +1651,29 @@ bootstrap();
 setInterval(() => {
   if (!$('page-console').classList.contains('hidden')) loadStatus();
 }, 5000);
+
+/* ---------------- 后台更新轮询（v1.5.5） ---------------- */
+
+// 自动更新走的是「启动时弹原生确认框 → 用户点确定」这条路：那时用户可能停在任意页面。
+// 只有后台轮询才能把「正在升级」遮罩盖上去。
+// 用 /api/update?state=1：只读本地状态，不触发 GitHub 检查（匿名额度 60 次/小时）。
+let updWatchTimer = null;
+
+async function watchUpdate() {
+  updWatchTimer = null;
+  let delay = 4000;
+  try {
+    const st = await api('/api/update?state=1');
+    renderUpdate(st);
+    renderUpdateLock(st);
+    // 升级中加快到 1 秒：遮罩要跟得上，失败也能马上看到
+    if (st.applying) delay = 1000;
+  } catch (e) {
+    // 进程正在重启：连不上是正常的，慢速再来（新版本起来后自然会连上）
+    delay = 2000;
+  }
+  updWatchTimer = setTimeout(watchUpdate, delay);
+}
+
+// 脚本在遮罩标记之前：等 DOM 解析完（2000ms 足够）再起轮询
+setTimeout(watchUpdate, 2000);

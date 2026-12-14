@@ -128,6 +128,14 @@ func (u *Updater) State() UpdateState {
 	return st
 }
 
+// Applying 升级是否正在应用（下载 / 解压 / 替换 / 等新进程就绪）。
+// 界面据此铺全窗遮罩，窗口层据此拒绝关闭与注销，避免升级被打断。
+func (u *Updater) Applying() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.applying
+}
+
 func (u *Updater) checkedAt() time.Time {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -231,6 +239,24 @@ func (u *Updater) Check(ctx context.Context) error {
 	return nil
 }
 
+// finishApply 复位「升级中」标记。成功路径由 exitProcess 收场，走不到这里；
+// 其余所有路径都必须走到，否则界面遮罩和窗口拦截会永久生效。
+func (u *Updater) finishApply() {
+	u.mu.Lock()
+	u.applying = false
+	u.mu.Unlock()
+}
+
+// applyFailed 记下失败原因并结束升级态：前端据此把遮罩切成失败态并给出「知道了」，
+// 窗口也随之恢复可关闭。err 不可为 nil。
+func (u *Updater) applyFailed(err error) {
+	u.mu.Lock()
+	u.applying = false
+	u.err = err.Error()
+	u.mu.Unlock()
+	log.Printf("[update] 失败：%v", err)
+}
+
 // ApplyAsync 下载并自替换，成功后会重启进程。
 func (u *Updater) ApplyAsync() error {
 	u.mu.Lock()
@@ -248,12 +274,14 @@ func (u *Updater) ApplyAsync() error {
 	u.mu.Unlock()
 
 	go func() {
+		// 正常收场靠 exitProcess(0)：进程直接没了，applying 不复位也无所谓。
+		// 但其余每条路径（下载/替换失败、取 exe 路径失败、起不来新进程、
+		// 新版本 15 秒未就绪、回滚）都会留在当前进程里继续跑——必须把
+		// applying 复位并给出原因，否则 v1.5.5 的界面遮罩与窗口拦截会一直
+		// 生效：窗口关不掉、托盘退不掉，用户只能去任务管理器杀进程。
+		defer u.finishApply()
 		if err := applyUpdate(assetURL, size, digest); err != nil {
-			u.mu.Lock()
-			u.applying = false
-			u.err = err.Error()
-			u.mu.Unlock()
-			log.Printf("[update] 失败：%v", err)
+			u.applyFailed(err)
 			return
 		}
 		log.Printf("[update] 已替换到 %s，正在启动新版本", tag)
@@ -265,22 +293,27 @@ func (u *Updater) ApplyAsync() error {
 		_ = os.Remove(markerPath(updateOKMarkerPath))
 		// 先起新进程再退出旧进程：新进程带 FTR_RESTARTED=1，会等旧进程释放端口。
 		// 起不来就不退出——旧进程还能用，别把程序直接弄没了。
-		if exe, err := selfExePath(); err != nil {
-			log.Printf("[update] 取 exe 路径失败：%v（保留当前进程，请手动打开新版本）", err)
-		} else if err := restartSelf(exe); err != nil {
-			log.Printf("[update] 启动新进程失败：%v（保留当前进程，请手动打开新版本）", err)
-		} else if waitForNewVersion(exe, 15*time.Second) {
+		exe, err := selfExePath()
+		if err != nil {
+			u.applyFailed(fmt.Errorf("取 exe 路径失败：%v，已保留当前版本，请手动打开新版本", err))
+			return
+		}
+		if err := restartSelf(exe); err != nil {
+			u.applyFailed(fmt.Errorf("新版本启动失败：%v，已保留当前版本，请手动打开新版本", err))
+			return
+		}
+		if waitForNewVersion(exe, 15*time.Second) {
 			// 新进程确认就绪（写出了 update-ok 标记）：旧进程直接退出，端口让给新进程。
 			// .old 由新进程在 bind 成功后自己清理——旧进程退出后文件仍可改名。
 			exitProcess(0)
-		} else {
-			// 15 秒还没就绪：回滚到旧版本继续跑，绝不把用户留在「更新完程序没了」的状态
-			if err := rollbackUpdate(exe); err != nil {
-				log.Printf("[update] 新版本 %s 未就绪且回滚失败：%v。请手动把 %s.old 改回 %s", tag, err, exe, exe)
-			} else {
-				log.Printf("[update] 新版本 %s 15 秒内未就绪，已回滚到旧版本，继续运行", tag)
-			}
+			return
 		}
+		// 15 秒还没就绪：回滚到旧版本继续跑，绝不把用户留在「更新完程序没了」的状态
+		if err := rollbackUpdate(exe); err != nil {
+			u.applyFailed(fmt.Errorf("新版本 %s 未就绪且回滚失败：%v，请手动把 %s.old 改回 %s", tag, err, exe, exe))
+			return
+		}
+		u.applyFailed(fmt.Errorf("新版本 %s 15 秒内未就绪，已自动回滚到旧版本", tag))
 	}()
 	return nil
 }

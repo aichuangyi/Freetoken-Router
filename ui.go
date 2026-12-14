@@ -751,8 +751,11 @@ func (s *Server) handleAPIUpdate(w http.ResponseWriter, r *http.Request) {
 	s.router.maybeReload()
 	switch r.Method {
 	case http.MethodGet:
-		// 每次进设置页都会问一次：1 分钟内复用上次结果，别把 GitHub 匿名额度（60 次/小时）打光
-		if r.URL.Query().Get("force") != "" || time.Since(globalUpdater.checkedAt()) > time.Minute {
+		// state=1：界面后台轮询用的轻量查询（判断升级是否在进行），只读本地状态、
+		// 绝不触发 GitHub 检查——4 秒一次轮询会把匿名额度（60 次/小时）打光。
+		if r.URL.Query().Get("state") == "" &&
+			(r.URL.Query().Get("force") != "" || time.Since(globalUpdater.checkedAt()) > time.Minute) {
+			// 每次进设置页都会问一次：1 分钟内复用上次结果
 			globalUpdater.CheckAsync()
 		}
 		st := globalUpdater.State()
