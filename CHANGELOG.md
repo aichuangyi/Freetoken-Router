@@ -8,8 +8,8 @@
 
 ## v1.5.11
 
-- **新增：`/api/status` 给出 `disabled_reason`**（`ui.go`）。渠道和 key 原来只有 `enabled` / `disabled` / `cooldown` 几个布尔值，界面只能显示「禁用」，看不出到底为什么不可用。现在渠道级给出 `渠道已禁用` / `未配置 key` / `所有 key 均不可用`，key 级给出 `key 已禁用` / `冷却中，剩 N 秒`（字段 `omitempty`，可用时不输出）。服务商详情头部据此显示徽标，左栏行 title 也带上原因。
-- **新增：GitHub Actions CI**（`.github/workflows/ci.yml`）。仓库此前没有任何流水线，gofmt / vet / test 全靠本地自觉。现在 push 到 master 和每个 PR 都会在 windows-latest 上跑 `gofmt -l`（有未格式化文件即失败）、`go vet ./...`、`go test ./... -count=1`、`go build -ldflags "-s -w -H windowsgui"`，外加一次发布包自检：树里出现 `config.json` / `stats.json` / `router.log` 直接失败，并按 `sk-…`、`Bearer …` 特征串扫真实密钥。
+- **新增：`/api/status` 给出 `disabled_reason`**（`ui.go`，测试见 `status_reason_test.go`）。渠道和 key 原来只有 `enabled` / `disabled` / `cooldown` 几个布尔值，界面只能显示「禁用」，看不出到底为什么不可用。现在渠道级给出 `渠道已禁用` / `未配置 key` / `所有 key 均不可用`，key 级给出 `key 已禁用` / `冷却中，剩 N 秒`（字段 `omitempty`，可用时不输出）。服务商详情头部据此显示徽标，左栏行 title 也带上原因。
+- **新增：GitHub Actions CI**（`.github/workflows/ci.yml`）。仓库此前没有任何流水线，gofmt / vet / test 全靠本地自觉。现在 push 到 master 和每个 PR 都会在 windows-latest 上跑 `gofmt -l`（有未格式化文件即失败）、`go vet ./...`、`go test ./... -count=1`、带 `-s -w` 且 `windowsgui` 子系统标记的 `go build`，外加一次发布包自检：仓库里出现 `stats.json` / `router.log`、随包的 `config.json` 模板里填了非空 key 或口令、或全树扫到 `sk-…` / `Bearer …` 特征串，都直接失败。
 - **文档：局域网模式是明文 HTTP**（`README.md`）。`listen` 改成 `0.0.0.0` 时没有内建 TLS，口令和对话内容在网络上是明文；补充说明跨机器使用应放到 HTTPS 反向代理（Caddy / Nginx）后面，并把「无内建 TLS / 未做 Authenticode 签名」写进已知限制。
 - **顺带**：UI 缓存戳 `?v=1.5.10` → `?v=1.5.11`（`ui/index.html`）。
 
