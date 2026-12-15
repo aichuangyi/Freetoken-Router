@@ -61,7 +61,8 @@ type Router struct {
 	noTools          map[string]bool // 渠道名 → 不支持 tools（v1.3 P2 运行时学习，不落盘）
 	cfgPath          string
 	cfgMtime         time.Time
-	lastChk          int64 // atomic，热重载检查节流
+	rejectedMtime    time.Time // 最近一次被 checkExposure 拒绝的 mtime（r.mu 保护）：相同 mtime 直接返回，防每秒刷日志
+	lastChk          int64     // atomic，热重载检查节流
 	dirty            atomic.Bool
 	stop             chan struct{}
 	closeOne         sync.Once
@@ -128,8 +129,9 @@ func (r *Router) maybeReload() {
 	}
 	r.mu.RLock()
 	same := fi.ModTime().Equal(r.cfgMtime)
+	rejected := fi.ModTime().Equal(r.rejectedMtime)
 	r.mu.RUnlock()
-	if same {
+	if same || rejected {
 		return
 	}
 	cfg, err := loadConfigFile(r.cfgPath)
@@ -141,6 +143,9 @@ func (r *Router) maybeReload() {
 	// 0.0.0.0 并清掉 auth_token 时，自动热重载不能免检生效——网关会瞬间暴露到局域网。
 	// 拒绝时保留旧配置与旧 mtime：文件再变一次会重新尝试，不刷屏。
 	if err := cfg.checkExposure(); err != nil {
+		r.mu.Lock()
+		r.rejectedMtime = fi.ModTime()
+		r.mu.Unlock()
 		log.Printf("[config] 热重载被拒绝，继续使用旧配置: %v", err)
 		return
 	}
@@ -173,6 +178,7 @@ func (r *Router) ReloadNow() error {
 	r.mu.Lock()
 	r.cfg = cfg
 	r.cfgMtime = mt
+	r.rejectedMtime = time.Time{}
 	r.mu.Unlock()
 	return nil
 }

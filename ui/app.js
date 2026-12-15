@@ -1310,18 +1310,20 @@ function isLoopbackListen(listen) {
   return !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
 }
 
-// 20 位大小写字母 + 数字（62 字符集约 119 位熵；12 位只有约 71 位）：crypto.getRandomValues 不可用时退回 Math.random
+// 20 位大小写字母 + 数字（62 字符集约 119 位熵；12 位只有约 71 位）。
+// 不用 Math.random 兜底：这里生成的是 auth_token，可预测的令牌不可接受；
+// WebView2 一定支持 crypto.getRandomValues，真不支持就提示手填。
 function randomToken() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
   const buf = new Uint32Array(20);
   if (window.crypto && crypto.getRandomValues) {
     crypto.getRandomValues(buf);
+    let out = '';
     for (let i = 0; i < 20; i++) out += chars[buf[i] % chars.length];
-  } else {
-    for (let i = 0; i < 20; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
   }
-  return out;
+  alert('当前环境不支持 crypto.getRandomValues，无法自动生成令牌，请手动填写 auth_token');
+  return '';
 }
 
 // 设置页里直接写清客户端怎么填：本机地址、其他设备地址、API Key、模型各一行，

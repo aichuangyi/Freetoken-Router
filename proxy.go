@@ -71,7 +71,10 @@ func (s *Server) coolExhaustedFamilies(stats map[string]*familyStat) {
 
 const maxBodyBytes = 32 << 20
 
-// upstreamClient 单例，复用连接；超时由每次请求的 context 控制
+// upstreamClient 单例，复用连接。
+// ResponseHeaderTimeout（搭子复审 Fix 4）：45s 预算只约束「建连 + 等响应头」——
+// 卡死的上游（一直不出响应头）在 45s 内被打断换候选；正文阶段不受它管，
+// 长流式回答（响应头 1s 到、正文流 60s）不会被掐断，正文由请求 ctx + 协议超时兜底。
 var upstreamClient = &http.Client{
 	Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -81,6 +84,7 @@ var upstreamClient = &http.Client{
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		ForceAttemptHTTP2:     true,
+		ResponseHeaderTimeout: failoverBudget,
 	},
 }
 
@@ -195,20 +199,15 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			payload := shapePayload(body, cand)
 
 			ctx := r.Context()
-			// 单次调用的截止时间 = min(剩余 failover 预算, 协议默认超时)：否则一个卡死的
-			// 上游可以跑满 10/20 分钟，45s 的整体预算完全失效（搭子复审 P3）。
-			// 循环条件保证进入时还有剩余预算；万一为 0 就不加额外超时（同旧行为）。
-			cancel := context.CancelFunc(func() {})
-			base := 10 * time.Minute
+			// 正文阶段的超时：协议默认（流式 20min / 非流式 10min），客户端断开由
+			// r.Context() 兜底。「建连 + 等响应头」的 45s 预算在 Transport 层的
+			// ResponseHeaderTimeout 上（见 upstreamClient），不套在整条请求上——
+			// 套整条会把长流式回答掐断（搭子复审 Fix 4 指出的回归）。
+			var cancel context.CancelFunc
 			if chatReq.Stream {
-				base = 20 * time.Minute
-			}
-			if remaining := time.Until(failoverDeadline); remaining > 0 {
-				d := remaining
-				if d > base {
-					d = base
-				}
-				ctx, cancel = context.WithTimeout(ctx, d)
+				ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
+			} else {
+				ctx, cancel = context.WithTimeout(ctx, 10*time.Minute)
 			}
 
 			started := time.Now()
