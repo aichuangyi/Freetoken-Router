@@ -64,7 +64,7 @@
 
 程序启动 5 秒后自动向 GitHub 的 [aichuangyi/Freetoken-Router](https://github.com/aichuangyi/Freetoken-Router) latest release 查新版本。自动更新前会先弹提示框告知新版本：点「确定」立即更新并重启使用最新版；点「取消」本次不更新，同时后台先把更新包下载好，下次启动软件时在开界面前直接换上最新版——打开即是新版，不再「先跑一遍旧版、过一会又重启」（不再弹窗）；手动「立即更新」不弹窗。`config.json` 与统计原地不动，升级不用重新配置。
 
-发布包下载后由程序自替换 exe 并重启：字节数与 SHA256 双校验防篡改，替换前留 `.old` 备份，新版本有问题就把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 恢复旧版。杀软对自替换 exe 可能误报，添加信任即可。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
+发布包下载后由程序自替换 exe 并重启：字节数与 SHA256 双校验防下载损坏（SHA256 与下载 URL 同出自 GitHub API 响应，保证的是下载完整性而非发布源可信度；长期方案是 Authenticode 签名），替换前留 `.old` 备份，新版本有问题就把 `FreeTokenRouter.exe.old` 改回 `FreeTokenRouter.exe` 恢复旧版。杀软对自替换 exe 可能误报，添加信任即可。设置页「更新」区有当前/最新版本、手动「检查更新 / 立即更新」与「启动时自动更新」开关。
 
 ## 已知限制
 

@@ -6,6 +6,17 @@
 
 ---
 
+## v1.5.10
+
+- **修 P2（复审）：`Sec-Fetch-Site: same-site` 不再误伤**（`crosssite.go`）。v1.5.8 把 `cross-site` 与 `same-site` 一起拦，但经局域网 IP 或非默认端口访问时浏览器发的就是 `same-site`（端口/scheme 不同仍算 same-site），合法访问会被 403。现在只拦 `cross-site`；`same-site` 放行后仍受 Origin 同源校验约束（带非同源 Origin 的照样拦），双重检查不把人打死（新增 `TestGuardAllowsSameSite`；原 `TestGuardBlocksSecFetchSite` 只保留 cross-site 断言）。
+- **修 P2（复审）：自动热重载补上暴露面检查**（`router.go` 的 `maybeReload`）。v1.5.3 只在 `ReloadNow`（界面保存路径）查 `checkExposure`，手改 `config.json` 把 `listen` 改成 `0.0.0.0` 并删掉 `auth_token` 会绕过检查直接生效，网关瞬间暴露到局域网。现在自动热重载走同一道闸，被拒时记日志并保留旧配置（mtime 不更新，文件再变会重试）。
+- **修 P3（复审）：日志文件锚定 exe 目录**（`main.go` 的 `logFileName` 由常量改为变量，`initLogFile` 里经 `dataPath` 锚定）。与 config.json/stats.json 同一规则：从任务计划/快捷方式启动时 cwd 不再是 exe 目录，日志不再跟着 cwd 跑。
+- **修 P3（复审）：单次上游调用的截止时间改为 min(剩余 failover 预算, 协议默认超时)**（`proxy.go`）。原来 `context.WithTimeout` 固定 10/20 分钟，一个卡死的上游可以跑满十分钟，45s 的整体预算完全失效；现在每次调用按剩余预算封顶（流式 20min、非流式 10min 仍是上限），预算内的卡死调用会被及时打断并换候选。v1.5.9 记为「后续项」的首字节超时用这个方案解决，不再需要按流式/非流式分别设 `ResponseHeaderTimeout`。
+- **修 P3（复审）：UI 缓存戳 `?v=1.5.5` → `?v=1.5.10`**（`ui/index.html`）。app.js/style.css 在 v1.5.8/v1.5.9 都改过，旧戳会让 WebView2/浏览器继续吃缓存里的旧资源。
+- **修 P3（复审）：`randomToken()` 12 位 → 20 位**（`ui/app.js`，62 字符集约 119 位熵），成本为零。
+- **修 P3（复审）：README 升级校验措辞**「防篡改」→「防下载损坏」：SHA256 与下载 URL 同出自 GitHub API 响应，保证的是下载完整性而非发布源可信度（长期方案 Authenticode 签名）。
+- **注明（复审）：`Candidate` 的 TTFT/TPS/ErrRate/Load 仅统计展示，不参与路由**（`router.go` 字段注释）。v1.5.0 删掉 `sortCandidates` 后路由只按族/渠道/渠道内三层顺序走，这四个字段只经 `/api/stats` 透出给界面。
+
 ## v1.5.9
 
 - **修：默认能力排序不再把 flash 小模型排在旗舰前面**（`family.go` 的 `capabilityOrder`）。这份清单对**没有**自定义 `model_priority` 的用户直接生效，原来 `deepseek-v4-1-flash-1017`、`deepseek-flash` 排在 `glm-5-3` 之前，等于默认把所有用户都路由到小模型，而用户完全不知道自己被降级了。现在默认顺序按「先旗舰、后 flash/lite」重排；作者个人的 flash 偏好请用模型页的 `model_priority` 表达（覆盖后本清单不参与）。

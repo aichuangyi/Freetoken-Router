@@ -17,7 +17,8 @@ import (
 // 钓鱼页、能写开机自启、能白刷免费额度。
 //
 // 浏览器无法伪造下面这些指纹，于是用它们区分：
-//   - Sec-Fetch-Site: cross-site / same-site → 跨站，直接拒绝
+//   - Sec-Fetch-Site: cross-site → 跨站，直接拒绝（same-site 放行：它仍受 Origin
+//     校验约束，而经局域网 IP / 非默认端口访问时浏览器发的就是 same-site）
 //   - Origin 存在但不等于本服务同源 → 拒绝（沙箱 iframe 的 "null" 也拒绝）
 //   - 带请求体的写请求不允许是「简单」Content-Type（跨站 no-cors 只能发那几种）
 //
@@ -49,8 +50,11 @@ func crossSiteReason(r *http.Request) string {
 	}
 	// 1) 浏览器自己声明的跨站请求。桌面 WebView 与命令行客户端分别是
 	//    same-origin / none，不会命中这里。
+	// same-site 不拦：经局域网 IP 或非默认端口访问时浏览器发的就是 same-site
+	//（端口/scheme 不同仍算 same-site），拦它会把合法访问打死；它仍受下面第 2 条
+	// Origin 同源校验约束，跨站请求带的 Origin 照样拦。
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
-	case "cross-site", "same-site":
+	case "cross-site":
 		return "sec-fetch-site"
 	}
 	// 2) 带了 Origin 就必须同源。跨站 fetch/XHR（含 no-cors）一定会带。

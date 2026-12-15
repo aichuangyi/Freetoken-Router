@@ -24,15 +24,17 @@ const (
 
 // Candidate 一个候选目标（渠道 + 模型，key 在尝试时选定）
 type Candidate struct {
-	Channel    *Channel
-	Model      string
-	APIKey     string
-	KeyID      string
-	Key        string  // "channel:model"，模型统计维度
+	Channel *Channel
+	Model   string
+	APIKey  string
+	KeyID   string
+	Key     string // "channel:model"，模型统计维度
+	// TTFT/TPS/ErrRate/Load 仅供统计展示（/api/stats 透出给界面），不参与路由：
+	// v1.5.0 删掉 sortCandidates 后，路由只按「族 → 渠道 → 渠道内模型」三层顺序走。
 	TTFT       float64 // ms，优先实测
 	TPS        float64
 	ErrRate    float64
-	Load       int64 // 累计请求数，同档位内用来摊平流量
+	Load       int64 // 累计请求数
 	Limits     ModelLimits
 	ChOrder    int    // 渠道在配置数组里的下标（L2）：服务商顺序即调用顺序
 	Family     string // 模型族 ID（L1）：同族模型在候选里挨在一起
@@ -133,6 +135,13 @@ func (r *Router) maybeReload() {
 	cfg, err := loadConfigFile(r.cfgPath)
 	if err != nil {
 		log.Printf("[config] 热重载失败，继续使用旧配置: %v", err)
+		return
+	}
+	// 暴露面检查（与 ReloadNow 同一道闸）：手改 config.json 把 listen 改成
+	// 0.0.0.0 并清掉 auth_token 时，自动热重载不能免检生效——网关会瞬间暴露到局域网。
+	// 拒绝时保留旧配置与旧 mtime：文件再变一次会重新尝试，不刷屏。
+	if err := cfg.checkExposure(); err != nil {
+		log.Printf("[config] 热重载被拒绝，继续使用旧配置: %v", err)
 		return
 	}
 	r.mu.Lock()

@@ -1310,16 +1310,16 @@ function isLoopbackListen(listen) {
   return !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
 }
 
-// 12 位大小写字母 + 数字：crypto.getRandomValues 不可用时退回 Math.random
+// 20 位大小写字母 + 数字（62 字符集约 119 位熵；12 位只有约 71 位）：crypto.getRandomValues 不可用时退回 Math.random
 function randomToken() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let out = '';
-  const buf = new Uint32Array(12);
+  const buf = new Uint32Array(20);
   if (window.crypto && crypto.getRandomValues) {
     crypto.getRandomValues(buf);
-    for (let i = 0; i < 12; i++) out += chars[buf[i] % chars.length];
+    for (let i = 0; i < 20; i++) out += chars[buf[i] % chars.length];
   } else {
-    for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < 20; i++) out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
 }

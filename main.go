@@ -16,7 +16,9 @@ import (
 	"time"
 )
 
-const logFileName = "freetoken-router.log"
+// logFileName 不再是常量：initLogFile 里锚定到 exe 所在目录（dataPath），
+// 从任务计划/快捷方式启动时 cwd 未必是 exe 目录，日志不能跟着 cwd 跑。
+var logFileName = "freetoken-router.log"
 
 // cleanupOldBackup 清掉上次更新留下的 .old 备份（正常启动顺手清，免得常年占 7MB）。
 // 自更新重启的新进程绝不能清：新版本还没证明自己健康（配置校验、listen 都没过），
@@ -276,6 +278,8 @@ func openBrowserEnabled(cfg *Config) bool {
 
 // initLogFile 打开日志文件；超过 5MB 先滚动到 .1，避免长期运行后无限增长
 func initLogFile() error {
+	// 与 config.json/stats.json 同一锚定规则：exe 目录优先，兼容旧布局
+	logFileName = dataPath(logFileName)
 	if fi, err := os.Stat(logFileName); err == nil && fi.Size() > 5<<20 {
 		_ = os.Remove(logFileName + ".1")
 		_ = os.Rename(logFileName, logFileName+".1")

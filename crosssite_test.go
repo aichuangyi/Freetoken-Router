@@ -56,16 +56,35 @@ func TestGuardBlocksNullOrigin(t *testing.T) {
 	}
 }
 
-// 3) 只带 Sec-Fetch-Site 的跨站请求同样拦。
+//  3. 只带 Sec-Fetch-Site 的跨站请求拦。same-site 不拦（经局域网 IP / 非默认端口
+//     访问时浏览器发的就是它，仍受 Origin 同源校验约束）。
 func TestGuardBlocksSecFetchSite(t *testing.T) {
 	h, _ := okHandler()
-	for _, v := range []string{"cross-site", "same-site"} {
-		rec := runGuard(h, http.MethodPost, "http://127.0.0.1:34567/api/autostart",
-			`{"enabled":true}`,
-			map[string]string{"Sec-Fetch-Site": v, "Content-Type": "application/json"})
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("Sec-Fetch-Site:%s 应被拦，得到 %d", v, rec.Code)
-		}
+	rec := runGuard(h, http.MethodPost, "http://127.0.0.1:34567/api/autostart",
+		`{"enabled":true}`,
+		map[string]string{"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Sec-Fetch-Site:cross-site 应被拦，得到 %d", rec.Code)
+	}
+}
+
+// 3b) same-site 放行（局域网访问的形态），但带非同源 Origin 的 same-site 仍被拦。
+func TestGuardAllowsSameSite(t *testing.T) {
+	h, hit := okHandler()
+	rec := runGuard(h, http.MethodPost, "http://192.168.1.100:34567/api/config",
+		`{"channels":[]}`,
+		map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "http://192.168.1.100:34567",
+			"Content-Type": "application/json"})
+	if rec.Code != http.StatusOK || !*hit {
+		t.Fatalf("same-site + 同源 Origin 应放行（局域网访问），得到 %d hit=%v", rec.Code, *hit)
+	}
+	h2, _ := okHandler()
+	rec2 := runGuard(h2, http.MethodPost, "http://127.0.0.1:34567/api/config",
+		`{"channels":[]}`,
+		map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "http://evil.example",
+			"Content-Type": "application/json"})
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("same-site + 非同源 Origin 应被 Origin 校验拦下，得到 %d", rec2.Code)
 	}
 }
 

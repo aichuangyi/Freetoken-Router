@@ -195,11 +195,20 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 			payload := shapePayload(body, cand)
 
 			ctx := r.Context()
-			var cancel context.CancelFunc
+			// 单次调用的截止时间 = min(剩余 failover 预算, 协议默认超时)：否则一个卡死的
+			// 上游可以跑满 10/20 分钟，45s 的整体预算完全失效（搭子复审 P3）。
+			// 循环条件保证进入时还有剩余预算；万一为 0 就不加额外超时（同旧行为）。
+			cancel := context.CancelFunc(func() {})
+			base := 10 * time.Minute
 			if chatReq.Stream {
-				ctx, cancel = context.WithTimeout(ctx, 20*time.Minute)
-			} else {
-				ctx, cancel = context.WithTimeout(ctx, 10*time.Minute)
+				base = 20 * time.Minute
+			}
+			if remaining := time.Until(failoverDeadline); remaining > 0 {
+				d := remaining
+				if d > base {
+					d = base
+				}
+				ctx, cancel = context.WithTimeout(ctx, d)
 			}
 
 			started := time.Now()
