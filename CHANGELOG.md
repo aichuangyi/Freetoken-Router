@@ -6,6 +6,13 @@
 
 ---
 
+## v1.5.11
+
+- **新增：`/api/status` 给出 `disabled_reason`**（`ui.go`）。渠道和 key 原来只有 `enabled` / `disabled` / `cooldown` 几个布尔值，界面只能显示「禁用」，看不出到底为什么不可用。现在渠道级给出 `渠道已禁用` / `未配置 key` / `所有 key 均不可用`，key 级给出 `key 已禁用` / `冷却中，剩 N 秒`（字段 `omitempty`，可用时不输出）。服务商详情头部据此显示徽标，左栏行 title 也带上原因。
+- **新增：GitHub Actions CI**（`.github/workflows/ci.yml`）。仓库此前没有任何流水线，gofmt / vet / test 全靠本地自觉。现在 push 到 master 和每个 PR 都会在 windows-latest 上跑 `gofmt -l`（有未格式化文件即失败）、`go vet ./...`、`go test ./... -count=1`、`go build -ldflags "-s -w -H windowsgui"`，外加一次发布包自检：树里出现 `config.json` / `stats.json` / `router.log` 直接失败，并按 `sk-…`、`Bearer …` 特征串扫真实密钥。
+- **文档：局域网模式是明文 HTTP**（`README.md`）。`listen` 改成 `0.0.0.0` 时没有内建 TLS，口令和对话内容在网络上是明文；补充说明跨机器使用应放到 HTTPS 反向代理（Caddy / Nginx）后面，并把「无内建 TLS / 未做 Authenticode 签名」写进已知限制。
+- **顺带**：UI 缓存戳 `?v=1.5.10` → `?v=1.5.11`（`ui/index.html`）。
+
 ## v1.5.10
 
 - **修 P2（复审）：`Sec-Fetch-Site: same-site` 不再误伤**（`crosssite.go`）。v1.5.8 把 `cross-site` 与 `same-site` 一起拦，但经局域网 IP 或非默认端口访问时浏览器发的就是 `same-site`（端口/scheme 不同仍算 same-site），合法访问会被 403。现在只拦 `cross-site`；`same-site` 放行后仍受 Origin 同源校验约束（带非同源 Origin 的照样拦），双重检查不把人打死（新增 `TestGuardAllowsSameSite`；原 `TestGuardBlocksSecFetchSite` 只保留 cross-site 断言）。

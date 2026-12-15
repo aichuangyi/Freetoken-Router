@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # 程序是 Windows 专用（tray/desktop/自替换 exe 都是 syscall + Win32），CI 跟着跑 Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: gofmt
+        shell: pwsh
+        run: |
+          $bad = & gofmt -l .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($bad) {
+            Write-Host "gofmt 格式不一致，请先运行 gofmt -w <文件>："
+            $bad | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          Write-Host "gofmt OK"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        # -count=1 不吃测试缓存；测试里有计时/冷却相关断言，串行跑更稳
+        run: go test ./... -count=1
+
+      - name: go build
+        run: go build -ldflags "-s -w -H windowsgui" -o FreeTokenRouter.exe .
+
+      - name: 发布包自检（模板里不许有真实 key）
+        shell: pwsh
+        run: |
+          $fail = $false
+
+          # 1) 仓库里的 config.json 是随包分发的空模板，不许带真实凭据。
+          #    允许空串，以及 ${ENV_VAR} 这种占位符。
+          if (Test-Path 'config.json') {
+            $raw = Get-Content 'config.json' -Raw
+            foreach ($field in @('auth_token', 'admin_token', 'api_key')) {
+              $re = '"' + $field + '"\s*:\s*"([^"]*)"'
+              foreach ($m in [regex]::Matches($raw, $re)) {
+                $v = $m.Groups[1].Value
+                if ($v -and $v -notmatch '^\$\{[A-Za-z_][A-Za-z0-9_]*\}$') {
+                  Write-Host "::error file=config.json::config.json 的 $field 非空（模板必须留空或用占位符）"
+                  $fail = $true
+                }
+              }
+            }
+          }
+
+          # 2) 运行时产物进了仓库说明 .gitignore 漏了
+          foreach ($f in @('stats.json', 'router.log')) {
+            if (Test-Path $f) {
+              Write-Host "::error::仓库里不应包含运行时文件 $f"
+              $fail = $true
+            }
+          }
+
+          # 3) 全树扫真实 key 特征串（dist/ 是本地交付目录、含真实 config，已被 .gitignore 排除）
+          $patterns = @(
+            'sk-[A-Za-z0-9]{16,}',
+            'Bearer\s+[A-Za-z0-9._\-]{20,}'
+          )
+          $files = Get-ChildItem -Recurse -File -Include *.go, *.json, *.md, *.js, *.html, *.css, *.yml |
+            Where-Object {
+              $_.FullName -notlike '*\.git\*' -and
+              $_.FullName -notlike '*\dist\*' -and
+              $_.Name -ne 'go.sum'
+            }
+          foreach ($p in $patterns) {
+            foreach ($h in ($files | Select-String -Pattern $p -CaseSensitive)) {
+              Write-Host "::error file=$($h.Path),line=$($h.LineNumber)::疑似真实密钥"
+              $fail = $true
+            }
+          }
+
+          if ($fail) { exit 1 }
+          Write-Host "发布包自检 OK"

@@ -84,31 +84,33 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	snap := s.router.snapshot()
 
 	type keyView struct {
-		ID          string `json:"id"`
-		Disabled    bool   `json:"disabled"`
-		DayReqs     int    `json:"day_reqs"`
-		DayTokens   int    `json:"day_tokens"`
-		Cooldown    bool   `json:"cooldown"`
-		CooldownSec int64  `json:"cooldown_sec"`
-		RPD         int    `json:"rpd"`
-		RPM         int    `json:"rpm"`
-		TPM         int    `json:"tpm"`
-		TPD         int    `json:"tpd"`
-		RPMUsed     int    `json:"rpm_used"`
-		TPMUsed     int    `json:"tpm_used"`
+		ID             string `json:"id"`
+		Disabled       bool   `json:"disabled"`
+		DayReqs        int    `json:"day_reqs"`
+		DayTokens      int    `json:"day_tokens"`
+		Cooldown       bool   `json:"cooldown"`
+		CooldownSec    int64  `json:"cooldown_sec"`
+		RPD            int    `json:"rpd"`
+		RPM            int    `json:"rpm"`
+		TPM            int    `json:"tpm"`
+		TPD            int    `json:"tpd"`
+		RPMUsed        int    `json:"rpm_used"`
+		TPMUsed        int    `json:"tpm_used"`
+		DisabledReason string `json:"disabled_reason,omitempty"`
 	}
 	type channelView struct {
-		Name     string    `json:"name"`
-		BaseURL  string    `json:"base_url"`
-		Models   []string  `json:"models"`
-		Enabled  bool      `json:"enabled"`
-		Builtin  bool      `json:"builtin"`
-		KeyCount int       `json:"key_count"`
-		Keys     []keyView `json:"keys"`
-		Reqs     int64     `json:"reqs"`
-		Errs     int64     `json:"errs"`
-		Tokens   int64     `json:"tokens"`
-		TTFT     float64   `json:"ttft"`
+		Name           string    `json:"name"`
+		BaseURL        string    `json:"base_url"`
+		Models         []string  `json:"models"`
+		Enabled        bool      `json:"enabled"`
+		DisabledReason string    `json:"disabled_reason,omitempty"`
+		Builtin        bool      `json:"builtin"`
+		KeyCount       int       `json:"key_count"`
+		Keys           []keyView `json:"keys"`
+		Reqs           int64     `json:"reqs"`
+		Errs           int64     `json:"errs"`
+		Tokens         int64     `json:"tokens"`
+		TTFT           float64   `json:"ttft"`
 	}
 	type modelView struct {
 		Name      string   `json:"name"`
@@ -171,23 +173,48 @@ func (s *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			if ks.CooldownUntil > now {
 				coolSec = (ks.CooldownUntil - now) / 1000
 			}
+			// 单把 key 不可用的原因（v1.5.11）
+			reason := ""
+			if ks.Disabled {
+				reason = "key 已禁用"
+			} else if coolSec > 0 {
+				reason = fmt.Sprintf("冷却中，剩 %d 秒", coolSec)
+			}
 			cv.Keys = append(cv.Keys, keyView{
-				ID:          id,
-				Disabled:    ks.Disabled,
-				DayReqs:     ks.DayReqs,
-				DayTokens:   ks.DayTokens,
-				Cooldown:    coolSec > 0,
-				CooldownSec: coolSec,
-				RPD:         ch.RPD,
-				RPM:         ch.RPM,
-				TPM:         ch.TPM,
-				TPD:         ch.TPD,
-				RPMUsed:     rpmUsed,
-				TPMUsed:     tpmUsed,
+				ID:             id,
+				Disabled:       ks.Disabled,
+				DayReqs:        ks.DayReqs,
+				DayTokens:      ks.DayTokens,
+				Cooldown:       coolSec > 0,
+				CooldownSec:    coolSec,
+				RPD:            ch.RPD,
+				RPM:            ch.RPM,
+				TPM:            ch.TPM,
+				TPD:            ch.TPD,
+				RPMUsed:        rpmUsed,
+				TPMUsed:        tpmUsed,
+				DisabledReason: reason,
 			})
 		}
 		// key 存在 map 里，遍历顺序随机：按 id 排一下，界面刷新时行不会乱跳
 		sort.Slice(cv.Keys, func(i, j int) bool { return cv.Keys[i].ID < cv.Keys[j].ID })
+		// 渠道不可用的原因（v1.5.11）：/api/status 直接给出结论，界面和排障都不必再猜
+		if !cv.Enabled {
+			cv.DisabledReason = "渠道已禁用"
+		} else if keyCount == 0 {
+			cv.DisabledReason = "未配置 key"
+		} else if len(cv.Keys) > 0 {
+			blocked := true
+			for _, k := range cv.Keys {
+				if !k.Disabled && !k.Cooldown {
+					blocked = false
+					break
+				}
+			}
+			if blocked {
+				cv.DisabledReason = "所有 key 均不可用"
+			}
+		}
 		channels = append(channels, cv)
 	}
 

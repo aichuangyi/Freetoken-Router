@@ -625,7 +625,9 @@ function providerRow(c, active) {
   const models = (c.models || []).length;
   // 窄栏放不下「名字 + 内置标记 + 模型数」：内置标记只在详情头部显示，这里不渲染，
   // 把整行宽度让给名字，避免「tokenr..」这类截断（title 里仍能查到完整信息）
-  return `<div class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" role="button" tabindex="0" data-name="${esc(c.name)}" title="${esc(c.name)} · ${c.builtin ? t('providers.builtin') + ' · ' : ''}${esc(t('providers.meta', { models }))}">
+  // v1.5.11：不可用原因（渠道禁用 / 未配置 key / key 全不可用）来自 /api/status，直接进 title
+  const why = c.disabled_reason ? ` · ${esc(c.disabled_reason)}` : '';
+  return `<div class="pv-row${active ? ' active' : ''}${c.enabled ? '' : ' off'}" role="button" tabindex="0" data-name="${esc(c.name)}" title="${esc(c.name)} · ${c.builtin ? t('providers.builtin') + ' · ' : ''}${esc(t('providers.meta', { models }))}${why}">
       <span class="dot ${c.enabled ? 'on' : 'off'}"></span>
       <span class="pv-row-body">
         <span class="pv-row-top"><span class="pv-row-name">${esc(c.name)}</span><span class="pv-row-meta">${esc(t('providers.meta', { models }))}</span></span>
@@ -905,6 +907,7 @@ function renderProviderDetail() {
       <input class="pv-url-in mono" data-k="base_url" value="${esc(ch.base_url || '')}" spellcheck="false">
       <div class="row pv-head-actions">
         <button class="small pv-en-tog ${ch.enabled ? 'on' : 'off'}">${ch.enabled ? t('providers.enabled') : t('providers.enable')}</button>
+        ${ch.disabled_reason ? `<span class="badge warn" title="${esc(ch.disabled_reason)}">${esc(ch.disabled_reason)}</span>` : ''}
         ${del}
       </div>
     </div>
