@@ -133,74 +133,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErrJSON(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	chatReq.Model = strings.TrimSpace(chatReq.Model)
-	// freetoken-auto / 空模型名 / auto 都走顺序路由：网关按服务商顺序选实际上游
-	isAlias := chatReq.Model == "" || chatReq.Model == "auto" || chatReq.Model == "default" || chatReq.Model == GatewayModelID
-	// 会话粘性只对 freetoken-auto（顺序路由）生效：显式模型名是客户端自己的选择，不覆盖
-	var sessKey string
-	if isAlias {
-		lan := ""
-		if cfg := s.router.Config(); cfg != nil {
-			lan = lanSessionPrefix(cfg.Listen, r.RemoteAddr)
-		}
-		sessKey = sessionKey(&chatReq, lan)
-	}
-	// 请求特征分级（v1.3 P2）：tools/functions/json_schema → 强连贯（粘性 30min、
-	// 429 原地退避）；纯文本 → 弱连贯（粘性 5min、429 立即换候选）。只有顺序路由才分级。
-	strong := false
-	if isAlias {
-		strong = requestNeedsTools(body)
-	}
-	var cands []Candidate
-	if isAlias {
-		cands = s.router.selectModel(&chatReq, sessKey, strong)
-	} else {
-		cands = s.router.directCandidates(chatReq.Model, &chatReq)
-	}
-	if len(cands) == 0 {
-		// 一个候选都没有，得说清是哪一种：
-		//   1. 这次请求比所有候选的窗口都大 —— 客户端该截短对话，回 400 并报出差距；
-		//   2. 没启用任何服务商 —— 该去模型页配置；
-		//   3. 都冷却/额度用尽 —— 等一会儿或者等额度重置。
-		// 三种处置完全不同，混成一句 503 只会让人乱猜。
-		if need := chatReq.NeedTokens(); need > 0 {
-			if maxCtx := s.router.MaxContext(); maxCtx > 0 && need > maxCtx {
-				s.router.countClient(false)
-				writeErrJSON(w, http.StatusBadRequest, fmt.Sprintf(
-					"request too large: about %d tokens (conversation + max_tokens), but the largest available model takes %d. Shorten the conversation, lower max_tokens, or add a provider with a bigger context window",
-					need, maxCtx))
-				return
-			}
-		}
-		if isAlias {
-			// 区分「一个服务商都没启用」和「都进入冷却/配额用尽」，否则首启动的提示会误导
-			enabled := 0
-			if cfg := s.router.Config(); cfg != nil {
-				for _, ch := range cfg.Channels {
-					if ch.Enabled {
-						enabled++
-					}
-				}
-			}
-			if enabled == 0 {
-				s.router.countClient(false)
-				writeErrJSON(w, http.StatusServiceUnavailable, "no provider enabled yet: open the Models page, fill in an API key and add at least one model")
-			} else {
-				s.router.countClient(false)
-				writeErrJSON(w, http.StatusServiceUnavailable, "no available channel/model (all in cooldown or quota exhausted)")
-			}
-		} else {
-			s.router.countClient(false)
-			writeErrJSON(w, http.StatusNotFound, fmt.Sprintf("model %q is not available", chatReq.Model))
-		}
-		return
-	}
-
-	s.serveWithFailover(w, r, body, &chatReq, cands, sessKey, strong)
+	s.dispatchChat(w, r, body, &chatReq, wireChat)
 }
 
 // serveWithFailover 依次尝试候选；只有在上游响应未提交给客户端时才允许换下一个
-func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, cands []Candidate, sessKey string, strong bool) {
+func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, cands []Candidate, sessKey string, strong bool, wire wireKind) {
 	lastErr := ""
 	// 候选遍历总预算：最多 maxCandidates 个候选、整体 failoverBudget。删掉 maxAttempts=3 后
 	// 这是唯一兜底——否则 8 家全 429 的强连贯请求会串行睡满约 32s，客户端 60s 超时被打穿。
@@ -382,7 +319,13 @@ func (s *Server) serveWithFailover(w http.ResponseWriter, r *http.Request, body 
 
 			w.Header().Set("X-FreeToken-Route", cand.Key)
 			var rr relayResult
-			if chatReq.Stream {
+			if wire == wireResponses {
+				if chatReq.Stream {
+					rr = relayResponsesStream(w, resp, started)
+				} else {
+					rr = relayResponsesNonStream(w, resp, started)
+				}
+			} else if chatReq.Stream {
 				rr = relayStream(w, resp, started)
 			} else {
 				rr = relayNonStream(w, resp, started)
@@ -962,4 +905,73 @@ func isParamMismatch(status int, body string) bool {
 		}
 	}
 	return false
+}
+
+// dispatchChat 是 handleChat / handleResponses 的公共后半段：模型选择 + 路由 + 转发。
+// wire 决定上游回复怎么翻回客户端：Chat 原样透传，Responses 转成 Responses 事件流。
+func (s *Server) dispatchChat(w http.ResponseWriter, r *http.Request, body []byte, chatReq *ChatRequest, wire wireKind) {
+	chatReq.Model = strings.TrimSpace(chatReq.Model)
+	// freetoken-auto / 空模型名 / auto 都走顺序路由：网关按服务商顺序选实际上游
+	isAlias := chatReq.Model == "" || chatReq.Model == "auto" || chatReq.Model == "default" || chatReq.Model == GatewayModelID
+	// 会话粘性只对 freetoken-auto（顺序路由）生效：显式模型名是客户端自己的选择，不覆盖
+	var sessKey string
+	if isAlias {
+		lan := ""
+		if cfg := s.router.Config(); cfg != nil {
+			lan = lanSessionPrefix(cfg.Listen, r.RemoteAddr)
+		}
+		sessKey = sessionKey(chatReq, lan)
+	}
+	// 请求特征分级（v1.3 P2）：tools/functions/json_schema → 强连贯（粘性 30min、
+	// 429 原地退避）；纯文本 → 弱连贯（粘性 5min、429 立即换候选）。只有顺序路由才分级。
+	strong := false
+	if isAlias {
+		strong = requestNeedsTools(body)
+	}
+	var cands []Candidate
+	if isAlias {
+		cands = s.router.selectModel(chatReq, sessKey, strong)
+	} else {
+		cands = s.router.directCandidates(chatReq.Model, chatReq)
+	}
+	if len(cands) == 0 {
+		// 一个候选都没有，得说清是哪一种：
+		//   1. 这次请求比所有候选的窗口都大 —— 客户端该截短对话，回 400 并报出差距；
+		//   2. 没启用任何服务商 —— 该去模型页配置；
+		//   3. 都冷却/额度用尽 —— 等一会儿或者等额度重置。
+		// 三种处置完全不同，混成一句 503 只会让人乱猜。
+		if need := chatReq.NeedTokens(); need > 0 {
+			if maxCtx := s.router.MaxContext(); maxCtx > 0 && need > maxCtx {
+				s.router.countClient(false)
+				writeErrJSON(w, http.StatusBadRequest, fmt.Sprintf(
+					"request too large: about %d tokens (conversation + max_tokens), but the largest available model takes %d. Shorten the conversation, lower max_tokens, or add a provider with a bigger context window",
+					need, maxCtx))
+				return
+			}
+		}
+		if isAlias {
+			// 区分「一个服务商都没启用」和「都进入冷却/配额用尽」，否则首启动的提示会误导
+			enabled := 0
+			if cfg := s.router.Config(); cfg != nil {
+				for _, ch := range cfg.Channels {
+					if ch.Enabled {
+						enabled++
+					}
+				}
+			}
+			if enabled == 0 {
+				s.router.countClient(false)
+				writeErrJSON(w, http.StatusServiceUnavailable, "no provider enabled yet: open the Models page, fill in an API key and add at least one model")
+			} else {
+				s.router.countClient(false)
+				writeErrJSON(w, http.StatusServiceUnavailable, "no available channel/model (all in cooldown or quota exhausted)")
+			}
+		} else {
+			s.router.countClient(false)
+			writeErrJSON(w, http.StatusNotFound, fmt.Sprintf("model %q is not available", chatReq.Model))
+		}
+		return
+	}
+
+	s.serveWithFailover(w, r, body, chatReq, cands, sessKey, strong, wire)
 }

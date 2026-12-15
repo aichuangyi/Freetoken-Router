@@ -6,6 +6,12 @@
 
 ---
 
+## v1.5.7
+
+- **新增原生 `POST /v1/responses`（Responses API）**：之前网关只有 `/v1/chat/completions` 和 `/v1/models`，Codex CLI、OpenAI Agents SDK、新版 OpenAI SDK 这些默认走 Responses API 的客户端一上来就拿到 `404 page not found`（用户看到的是 `unexpected status 404 Not Found ... url: http://127.0.0.1:34567/v1/responses`），根本连不到模型。现在网关自己实现 Responses 协议：请求侧把 `instructions`/`input`（含 `function_call`、`function_call_output`、多段 content）翻译成 chat 消息，`max_output_tokens`→`max_tokens`、`text.format`→`response_format`，非 `function` 类工具与 `reasoning`/`store`/`include` 等字段安全丢弃；回复侧再把上游 chat 结果翻译回 `response` 对象，或 `response.created`→`output_item.added`→`output_text.delta`→`response.completed` 事件流（含 `function_call_arguments.delta/done` 与 `response.failed`），每条事件都带 `sequence_number`。
+- **路由与容错完全复用**：Responses 请求和 chat 请求共用同一套选路/粘性/降级/超时逻辑（抽成 `dispatchChat`），所以 `model: "freetoken-auto"` 在两条协议下行为一致，七牛、sensenova 等服务商不需要支持 Responses 协议也能被 Codex 使用。
+- **不向上游透传 Responses 专有字段**：翻译后只发普通 chat 请求，并且不追加 `stream_options.include_usage`（不少免费服务商见到未知字段直接 400）；上游不给 usage 时按字符数估算 token，统计页照常出数。
+
 ## v1.5.6
 
 - **修复：客户端「拉取模型列表」报 `HTTP 401 Unauthorized`**：`GET /v1/models` 原来和聊天接口一样强制校验口令。可客户端在这一步经常不带 `Authorization`，或者还留着早就改掉的旧口令——一旦 401，用户在自己客户端里看到的只是「列不出模型，请手动填模型名」，完全联想不到真正要改的是聊天用的 key，于是同一个报错反复出现。模型清单本身不含任何密钥信息，现在**本机来源**（桌面窗口、本机客户端）直接放行，远程请求仍然必须带口令。

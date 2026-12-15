@@ -252,6 +252,7 @@ func printBanner(cfg *Config) {
 	log.Printf("  FreeToken Router v%s - 免费大模型聚合网关", Version)
 	log.Printf("  桌面窗口: http://127.0.0.1:%d/", cfg.Port)
 	log.Printf("  API 端点: http://%s/v1/chat/completions", addr)
+	log.Printf("  Responses API: http://%s/v1/responses", addr)
 	if cfg.AuthToken != "" {
 		log.Println("  鉴权:     已开启（Authorization: Bearer <auth_token>）")
 	} else {
@@ -325,6 +326,7 @@ func newMux(srv *Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", srv.handleChat)
 	mux.HandleFunc("/v1/models", srv.handleModels)
+	mux.HandleFunc("/v1/responses", srv.handleResponses)
 	mux.HandleFunc("/", srv.handleRoot)
 	mux.HandleFunc("/api/status", srv.handleAPIStatus)
 	mux.HandleFunc("/api/stats", srv.handleAPIStats)
