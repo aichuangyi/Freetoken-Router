@@ -77,7 +77,10 @@ const maxBodyBytes = 32 << 20
 // 长流式回答（响应头 1s 到、正文流 60s）不会被掐断，正文由请求 ctx + 协议超时兜底。
 var upstreamClient = &http.Client{
 	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy: http.ProxyFromEnvironment,
+		// DialContext（搭子复审小意见）：ResponseHeaderTimeout 不含 TCP 建连，
+		// 黑洞 IP 会让连接挂到系统 TCP 超时（一两分钟）；5s 建连上限兜住这条。
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       90 * time.Second,

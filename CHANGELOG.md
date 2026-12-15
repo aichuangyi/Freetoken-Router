@@ -21,6 +21,7 @@
 - **修 P3（复审）：45 秒预算只约束「建连 + 等响应头」，正文阶段不受它管**（`proxy.go`）。首版把 ctx 截止套整条请求，会把长流式回答掐断（首字 1s、正文流 60s 的场景必被杀）。现在：Transport 层 `ResponseHeaderTimeout: failoverBudget`（45s 只约束建连 + 等响应头），正文阶段由 `r.Context()` 兜底 + 协议超时（流式 20min、非流式 10min）——慢首字的上游仍会被 45s 打断换候选，长回答不再被误杀。
 - **修 P3（复审）：UI 缓存戳 `?v=1.5.5` → `?v=1.5.10`**（`ui/index.html`）。app.js/style.css 在 v1.5.8/v1.5.9 都改过，旧戳会让 WebView2/浏览器继续吃缓存里的旧资源。
 - **修 P3（复审）：`randomToken()` 12 位 → 20 位**（`ui/app.js`，62 字符集约 119 位熵），成本为零；并且**去掉 `Math.random` 兜底**——这里生成的是 auth_token，可预测的令牌不可接受，WebView2 一定支持 `crypto.getRandomValues`，不支持时提示手填。
+- **补强（复审小意见）：Transport 加 `DialContext` 5s 建连上限**（`proxy.go`）。`ResponseHeaderTimeout` 不含 TCP 建连，黑洞 IP 会让连接挂到系统 TCP 超时（一两分钟）；现在建连 5s、KeepAlive 30s 兜住这条。`randomToken()` 提示手填后聚焦令牌输入框；`saveConfig` 在 crypto 不可用、令牌仍为空时直接早退，不再带空令牌提交被后端拒绝。
 - **修 P3（复审）：README 升级校验措辞**「防篡改」→「防下载损坏」：SHA256 与下载 URL 同出自 GitHub API 响应，保证的是下载完整性而非发布源可信度（长期方案 Authenticode 签名）。
 - **注明（复审）：`Candidate` 的 TTFT/TPS/ErrRate/Load 仅统计展示，不参与路由**（`router.go` 字段注释）。v1.5.0 删掉 `sortCandidates` 后路由只按族/渠道/渠道内三层顺序走，这四个字段只经 `/api/stats` 透出给界面。
 

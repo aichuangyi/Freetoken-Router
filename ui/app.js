@@ -1326,6 +1326,8 @@ function randomToken() {
     return out;
   }
   alert('当前环境不支持 crypto.getRandomValues，无法自动生成令牌，请手动填写 auth_token');
+  const t = $('cfgToken');
+  if (t) t.focus();
   return '';
 }
 
@@ -1445,6 +1447,10 @@ async function saveConfig() {
   // 对外暴露却没令牌：后端会拒绝，当场补一个再提交（「保存」按钮的语义）
   if (!isLoopbackListen($('cfgListen').value) && !$('cfgToken').value.trim()) {
     $('cfgToken').value = randomToken();
+  }
+  // crypto 不可用时 randomToken 提示手填并返回空：别再带空令牌提交，后端 checkExposure 会拒绝
+  if (!isLoopbackListen($('cfgListen').value) && !$('cfgToken').value.trim()) {
+    return;
   }
   const cfg = configPayload();
   try {
