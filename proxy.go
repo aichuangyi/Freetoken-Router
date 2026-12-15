@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -513,8 +514,17 @@ func relayStream(w http.ResponseWriter, resp *http.Response, started time.Time) 
 
 			if !res.committed {
 				buf = append(buf, line)
+				// 提交前缓冲必须有上限：上游 200 之后只发空行/注释，或持续发不含
+				// choices[].delta.content 的帧（只发 role / reasoning_content 的渠道不少），
+				// buf 会随流长度无限增长，慢速上游能让单个请求吃掉越来越多内存。
+				// 超限就按错误处理，交给上层换渠道，而不是一直等下去。
+				if len(buf) > 256<<10 {
+					res.errMsg = "上游流式响应超过 256KB 仍无可用内容"
+					res.tokens = usageTokens
+					return res
+				}
 				// 上游对 stream 请求返回普通 JSON（如 {"error":...}）时不能当 SSE 透传
-				if !sawFirst && len(trimmed) > 0 && trimmed[0] == '{' {
+				if !sawFirst && len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
 					sawFirst = true
 					rest, _ := io.ReadAll(io.LimitReader(reader, maxBodyBytes))
 					full := append(append([]byte{}, line...), rest...)
@@ -761,7 +771,8 @@ func matchesBearer(r *http.Request, token string) bool {
 	if strings.HasPrefix(h, "Bearer ") {
 		h = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 	}
-	return h == token
+	// 常量时间比较：普通的 == 会在首个不同字节提前返回，理论上可用响应时间逐字节猜口令。
+	return subtle.ConstantTimeCompare([]byte(h), []byte(token)) == 1
 }
 
 // isLoopback 判断请求是否来自本机（桌面窗口或本机浏览器）

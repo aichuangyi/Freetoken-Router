@@ -6,6 +6,13 @@
 
 ---
 
+## v1.5.8
+
+- **修 P1：本机网关不再能被任意网页静默改写**。v1.5.6 为了照顾不带口令的本机客户端，把 `/v1/*`、`/api/*` 做成「回环来源免口令」；但服务端只看 `RemoteAddr`，分不出「本机真客户端」和「浏览器里的第三方页面」——后者用 `fetch(..., {mode:'no-cors', headers:{'Content-Type':'text/plain'}})` 就能往 `http://127.0.0.1:34567/api/config` 写配置，把 `base_url` 换成攻击者的服务器（此后真实 API Key 全被送过去），还能 `/api/open-url` 弹钓鱼页、`/api/autostart` 写开机自启。现在 `newMux` 外面套一层 `guardHandler`：`Sec-Fetch-Site: cross-site/same-site`、非本服务同源的 `Origin`（含沙箱 iframe 的 `null`）、以及带请求体却用「简单」`Content-Type`（`text/plain`、`x-www-form-urlencoded`、`multipart/form-data`）的写请求一律 403，日志里记下来源与原因。浏览器无法伪造这三类指纹，而 curl / Codex / Alma / 桌面窗口自身都不受影响（新增 `crosssite_test.go` 八个用例覆盖放行与拦截两侧）。
+- **修 P2：流式预提交缓冲加了上限**。原实现要等到「第一帧可用内容」才提交响应头，中间把上游数据全存内存；上游如果一直发心跳/空帧，内存就一路涨。现在超过 256KB 仍无可提交内容即中止该密钥并返回明确错误（`上游流式响应超过 256KB 仍无可用内容`）。顺带把首帧判定从「只看 `{`」改成 `{` 或 `[`（部分服务商先发 JSON 数组）。
+- **修 P3（提升健壮性的零碎项）**：口令比较改用 `subtle.ConstantTimeCompare`；`ModelDayUsage` 改为只读查询（原来借道会创建/重置当日额度条目）；日志文件超过 5MB 自动轮转为 `FreeTokenRouter.log.1`，避免长期运行把磁盘写满。
+- 兼容性不变：`/v1/chat/completions`、`/v1/responses`、`/v1/models`、`/api/*` 的请求/响应格式与 v1.5.7 一致。
+
 ## v1.5.7
 
 - **新增原生 `POST /v1/responses`（Responses API）**：之前网关只有 `/v1/chat/completions` 和 `/v1/models`，Codex CLI、OpenAI Agents SDK、新版 OpenAI SDK 这些默认走 Responses API 的客户端一上来就拿到 `404 page not found`（用户看到的是 `unexpected status 404 Not Found ... url: http://127.0.0.1:34567/v1/responses`），根本连不到模型。现在网关自己实现 Responses 协议：请求侧把 `instructions`/`input`（含 `function_call`、`function_call_output`、多段 content）翻译成 chat 消息，`max_output_tokens`→`max_tokens`、`text.format`→`response_format`，非 `function` 类工具与 `reasoning`/`store`/`include` 等字段安全丢弃；回复侧再把上游 chat 结果翻译回 `response` 对象，或 `response.created`→`output_item.added`→`output_text.delta`→`response.completed` 事件流（含 `function_call_arguments.delta/done` 与 `response.failed`），每条事件都带 `sequence_number`。

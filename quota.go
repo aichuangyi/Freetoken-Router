@@ -281,11 +281,11 @@ func (q *Quota) MinuteUsage(keyID string, now int64) (reqs, tokens int) {
 func (q *Quota) ModelDayUsage(keyID, model string) (reqs, tokens int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	id := modelKeyID(keyID, model)
-	if q.modelDay[id] == nil {
+	// 纯读：不能走 q.mst(id)，它会 resetDay / 顺手建条目，把「查询」变成写操作。
+	ks := q.modelDay[modelKeyID(keyID, model)]
+	if ks == nil || ks.Day != dayKey(time.Now()) {
 		return 0, 0
 	}
-	ks := q.mst(id)
 	return ks.DayReqs, ks.DayTokens
 }
 

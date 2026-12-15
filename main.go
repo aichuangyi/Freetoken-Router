@@ -55,6 +55,7 @@ func isLoopbackHost(h string) bool {
 
 func main() {
 	_ = initLogFile()
+	startLogRotator()
 
 	// 上次更新留下的 .old 备份：正常启动顺手清一次，免得备份常年占着 7MB
 	//（.old 不可用时 rename 会失败，忽略即可）。自更新重启的新进程不清——
@@ -101,7 +102,9 @@ func main() {
 	router := NewRouter(cfg, stats, configPath())
 	srv := &Server{router: router}
 
-	mux := newMux(srv)
+	// P1（v1.5.8）：guardHandler 套在最外层，挡掉「浏览器里的其它网页静默调用本机网关」
+	// 这一类跨站写请求；命令行客户端不带 Origin/Sec-Fetch-Site，行为不变。
+	mux := guardHandler(newMux(srv))
 
 	// Host 头校验（v1.5.3 修2）：只在回环监听时设卡。DNS 重绑定页会把自己的域名解析到
 	// 127.0.0.1，浏览器带着攻击者域名来访问本机服务——校验 Host 必须是本机回环名，挡掉这种场景。
@@ -281,8 +284,56 @@ func initLogFile() error {
 	if err != nil {
 		return err
 	}
+	fileLogMu.Lock()
+	fileLog = f
+	fileLogMu.Unlock()
 	log.SetOutput(io.MultiWriter(f, os.Stdout))
 	return nil
+}
+
+// 长期运行（几个月不重启）时，只在启动那一刻检查日志大小会让文件无限增长。
+// 这里用一个后台协程周期检查，超限就滚成 .1 再重开新文件。
+var (
+	fileLogMu sync.Mutex
+	fileLog   *os.File
+)
+
+const logSizeLimit = 5 << 20
+
+// rotateLogIfBig 超过上限就把当前日志滚成 .1 并重开一个空文件；返回是否发生了滚动。
+func rotateLogIfBig(limit int64) bool {
+	fileLogMu.Lock()
+	defer fileLogMu.Unlock()
+	if fileLog == nil {
+		return false
+	}
+	fi, err := fileLog.Stat()
+	if err != nil || fi.Size() <= limit {
+		return false
+	}
+	_ = fileLog.Close()
+	fileLog = nil
+	_ = os.Remove(logFileName + ".1")
+	_ = os.Rename(logFileName, logFileName+".1")
+	f, err := os.OpenFile(logFileName, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return false
+	}
+	fileLog = f
+	log.SetOutput(io.MultiWriter(f, os.Stdout))
+	return true
+}
+
+// startLogRotator 后台每 10 分钟查一次日志大小。
+func startLogRotator() {
+	go func() {
+		for {
+			time.Sleep(10 * time.Minute)
+			if rotateLogIfBig(logSizeLimit) {
+				log.Printf("[log] 超过 5MB，已滚动到 %s.1", logFileName)
+			}
+		}
+	}()
 }
 
 // fatalStartup 致命错误统一出口：写日志 + 弹窗 + 退出。
