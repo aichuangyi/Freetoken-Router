@@ -9,8 +9,28 @@ import (
 	"strings"
 )
 
-func configPath() string { return filepath.Join(".", "config.json") }
-func statsPath() string  { return filepath.Join(".", "stats.json") }
+func configPath() string { return dataPath("config.json") }
+func statsPath() string  { return dataPath("stats.json") }
+
+// dataPath 把配置/统计文件锚定到 exe 所在目录（v1.5.9 修）。
+// 从任务计划、快捷方式、右键「以管理员身份运行」启动时，cwd 未必是 exe 目录；
+// 原来用 "." 会读到别的 config.json 或把统计写到别处去。
+// 兼容旧布局：exe 目录没有该文件、而当前目录有时，仍用当前目录。
+func dataPath(name string) string {
+	dir := ""
+	if exe, err := os.Executable(); err == nil {
+		dir = filepath.Dir(exe)
+	}
+	if dir == "" || dir == "." {
+		return filepath.Join(".", name)
+	}
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		if _, err2 := os.Stat(filepath.Join(".", name)); err2 == nil {
+			return filepath.Join(".", name)
+		}
+	}
+	return filepath.Join(dir, name)
+}
 
 // loadConfigFile 读取并校验配置；空地址的渠道直接禁用
 func loadConfigFile(path string) (*Config, error) {

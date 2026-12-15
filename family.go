@@ -78,19 +78,20 @@ var tier3Prefixes = []string{"bge-", "text-embedding-", "whisper-", "tts-", "rer
 // capabilityOrder 默认能力排序（1 最强）：按强弱从高到低书写的模型清单。
 // 它只决定「默认顺序」，不改档位表——清单里的族若不在 defaultFamilies 中，档位仍是 9（其他）。
 // 这里写原始模型名而不是族 ID：清单来自渠道里的实际写法，归一化交给 familyOf。
-// 注意：这是作者环境按自家渠道调校的值（v1.5.2 引入），不是通用权威排名；
-// 其他用户部署时可用模型页整体覆盖（model_priority），覆盖后本清单不再参与。
+// 排序原则（v1.5.9 修）：**先旗舰，后 flash/lite**。此清单对没有自定义 model_priority 的
+// 用户生效，把 flash 档排在旗舰前面会让所有人莫名其妙地被路由到小模型；作者的偏好应该
+// 用模型页的 model_priority 表达（覆盖后本清单不再参与）。
 var capabilityOrder = []string{
 	"kimi-k3",
-	"deepseek-v4-1-flash-1017",
-	"deepseek-flash",
 	"glm-5-3",
 	"nemotron-3-ultra-550b-a55b0",
 	"conatus",
-	"sensenova-6-8-flash",
 	"muse-ember-1-1",
-	"agnes-3-0-flash",
 	"glm-4.5-air",
+	"deepseek-v4-1-flash-1017",
+	"deepseek-flash",
+	"sensenova-6-8-flash",
+	"agnes-3-0-flash",
 	"sensenova-6-8-flash-lite",
 	"sensenova-u1-6-lite",
 }

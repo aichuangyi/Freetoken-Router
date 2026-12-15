@@ -6,6 +6,15 @@
 
 ---
 
+## v1.5.9
+
+- **修：默认能力排序不再把 flash 小模型排在旗舰前面**（`family.go` 的 `capabilityOrder`）。这份清单对**没有**自定义 `model_priority` 的用户直接生效，原来 `deepseek-v4-1-flash-1017`、`deepseek-flash` 排在 `glm-5-3` 之前，等于默认把所有用户都路由到小模型，而用户完全不知道自己被降级了。现在默认顺序按「先旗舰、后 flash/lite」重排；作者个人的 flash 偏好请用模型页的 `model_priority` 表达（覆盖后本清单不参与）。
+- **修：配置/统计文件改为锚定 exe 所在目录**（`config.go` 新增 `dataPath`）。原来用 `"."`，从任务计划、快捷方式、右键「以管理员身份运行」启动时 cwd 未必是 exe 目录，会读到别的 `config.json` 或把 `stats.json` 写到别处。兼容旧布局：exe 目录没有该文件、当前目录有时仍用当前目录。
+- **修：无 usage 时的 token 估算不再严重偏低**。流式回复里上游不给 `usage` 时，原来按「字符数 ÷ 3」兜底（中文一个字约 1 token），统计页的 token 数与 tps 因此只有真实值的三分之一左右；改成 0.7 tokens/字符。
+- **补测试：新增 `responses_test.go`**（v1.5.7 那 943 行 Responses 翻译层是最大单点风险）。覆盖「只有 `tool_calls` 的回复不能凭空多一条空 message」「纯文本回复的 message/output_text 结构」、「空回复仍保留一条 message」、以及「`instructions`→system / `input`→user / `max_output_tokens`→`max_tokens` 的请求侧翻译」。
+- **核实后不改**：审核报告提到的「`response.created` 提前 emit 导致无法故障切换」与「空消息兜底破坏最终校验」两处，实测代码已经是正确的——`response.created` 只进 pending 缓冲，真正 `commit()` 要等拿到内容或连续 3 帧之后（`responses.go:872-875`），上游报错时缓冲整体丢弃、照常换渠道；`responseFromChat` 的条件是 `text != "" || len(msg.ToolCalls) == 0`，只有 tool_calls 时本来就不插 message。现在由新测试固化，避免以后改坏。
+- 未做（记为后续项）：单次上游调用的「首字节超时」。`failoverDeadline`（45s）只在候选之间检查，单次调用仍受 10/20 分钟 context 限制；但给所有请求加 `ResponseHeaderTimeout` 会误杀慢模型的长输出（实测 kimi-k3 首字 5s、tokenrouter 15s，非流式响应头要等生成结束），需要按「流式/非流式」分别设阈值，留到下个版本单独做。
+
 ## v1.5.8
 
 - **修 P1：本机网关不再能被任意网页静默改写**。v1.5.6 为了照顾不带口令的本机客户端，把 `/v1/*`、`/api/*` 做成「回环来源免口令」；但服务端只看 `RemoteAddr`，分不出「本机真客户端」和「浏览器里的第三方页面」——后者用 `fetch(..., {mode:'no-cors', headers:{'Content-Type':'text/plain'}})` 就能往 `http://127.0.0.1:34567/api/config` 写配置，把 `base_url` 换成攻击者的服务器（此后真实 API Key 全被送过去），还能 `/api/open-url` 弹钓鱼页、`/api/autostart` 写开机自启。现在 `newMux` 外面套一层 `guardHandler`：`Sec-Fetch-Site: cross-site/same-site`、非本服务同源的 `Origin`（含沙箱 iframe 的 `null`）、以及带请求体却用「简单」`Content-Type`（`text/plain`、`x-www-form-urlencoded`、`multipart/form-data`）的写请求一律 403，日志里记下来源与原因。浏览器无法伪造这三类指纹，而 curl / Codex / Alma / 桌面窗口自身都不受影响（新增 `crosssite_test.go` 八个用例覆盖放行与拦截两侧）。

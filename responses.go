@@ -898,7 +898,9 @@ func relayResponsesStream(w http.ResponseWriter, resp *http.Response, started ti
 
 	tokens := usageOut
 	if tokens == 0 && chars > 0 {
-		tokens = int(math.Round(float64(chars) / 3.0))
+		// 上游不给 usage 时按字符估算（v1.5.9 修）：原来按 chars/3 算，对中文（1 字≈1 token）
+		// 和英文都严重低报，统计页的 tps 与 token 数因此偏小。改成 0.7 tokens/字符。
+		tokens = int(math.Round(float64(chars) * 0.7))
 	}
 	type indexed struct {
 		idx  int

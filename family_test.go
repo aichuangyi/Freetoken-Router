@@ -97,10 +97,12 @@ func TestCapabilityFamilyOrder(t *testing.T) {
 	if len(capabilityOrder) != 12 {
 		t.Fatalf("能力序清单应为 12 条，实际 %d 条", len(capabilityOrder))
 	}
+	// v1.5.9：默认顺序改成「先旗舰、后 flash/lite」，flash 不再排在旗舰前面。
 	want := []string{
-		"kimi-k3", "deepseek-v4-1-flash-1017", "deepseek-flash", "glm-5-3",
-		"nemotron-3-ultra-550b-a55b0", "conatus", "sensenova-6-8-flash", "muse-ember-1-1",
-		"agnes-3-0-flash", "glm-4.5-air", "sensenova-6-8-flash-lite", "sensenova-u1-6-lite",
+		"kimi-k3", "glm-5-3", "nemotron-3-ultra-550b-a55b0", "conatus",
+		"muse-ember-1-1", "glm-4.5-air",
+		"deepseek-v4-1-flash-1017", "deepseek-flash", "sensenova-6-8-flash",
+		"agnes-3-0-flash", "sensenova-6-8-flash-lite", "sensenova-u1-6-lite",
 	}
 	if !reflect.DeepEqual(capabilityFamilyOrder, want) {
 		t.Fatalf("能力序 = %v, want %v", capabilityFamilyOrder, want)
