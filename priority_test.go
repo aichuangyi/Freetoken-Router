@@ -256,3 +256,42 @@ func TestFrontendPayloadShapePersistsPriority(t *testing.T) {
 		t.Fatalf("顶层 model_priority 应落盘，实际 %v", got)
 	}
 }
+
+// 回归（v1.5.12）：优先级面板的 ▲▼ / ⤒ 调序与「恢复默认」都必须真的写回后端。
+// 此前 moveFamily 只改内存 state.priority、从不提交，而面板没有保存按钮，
+// 于是用户排好的顺序在重启后被服务端默认整条覆盖——排了等于白排。
+// 此测试静态钉住 app.js：调序必须走 persistProviders（唯一提交 /api/config 并
+// reload 的入口），恢复默认必须显式 POST /api/config，两者都不许退化成只改内存。
+func TestPriorityPanelEditsPersistToBackend(t *testing.T) {
+	js, err := uiFS.ReadFile("ui/app.js")
+	if err != nil {
+		t.Fatalf("读取 ui/app.js: %v", err)
+	}
+	src := string(js)
+
+	// 1) 调序：截取 moveFamily 的函数体，确认它把顺序交给了 persistProviders。
+	const decl = "function moveFamily("
+	idx := strings.Index(src, decl)
+	if idx < 0 {
+		t.Fatal("ui/app.js 里找不到 moveFamily：优先级调序函数被改名或删除了")
+	}
+	rest := src[idx+len(decl):]
+	end := strings.Index(rest, "\nfunction ")
+	if end < 0 {
+		t.Fatal("截取 moveFamily 函数体失败（后面没有下一个顶层函数）")
+	}
+	body := src[idx : idx+len(decl)+end+1]
+	if !strings.Contains(body, "persistProviders(") {
+		t.Error("moveFamily 未调用 persistProviders()：调序只改内存，不会落盘（重启后顺序回到默认）")
+	}
+
+	// 2) 恢复默认：ppReset 处理器必须显式提交 /api/config，而不是只清内存。
+	resetIdx := strings.Index(src, "$('ppReset').addEventListener")
+	if resetIdx < 0 {
+		t.Fatal("ui/app.js 里找不到 ppReset 的恢复默认处理器，面板结构变了")
+	}
+	resetBody := src[resetIdx : resetIdx+1200]
+	if !strings.Contains(resetBody, "/api/config") {
+		t.Error("恢复默认未提交 /api/config：重置只改内存，不会落盘")
+	}
+}

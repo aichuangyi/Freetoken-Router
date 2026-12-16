@@ -6,6 +6,11 @@
 
 ---
 
+## v1.5.12
+
+- **修：模型优先级面板的调序立即落盘**（`ui/app.js`）。此前 ▲▼ / ⤒ 调序（`moveFamily`）只改内存 `state.priority`、从不提交，而面板没有保存按钮，用户排好的顺序在重启后被服务端默认整条覆盖，等于白排。现在每次调序与渠道列表调序（`moveProvider`）同语义：点击即保存并热重载，失败在面板内如实报错；「恢复默认」也走同一条落盘路径。调序与重置共用一条串行队列，避免连点时后一次的内存修改被前一次的 `loadConfig()` 覆盖。新增回归测试 `TestPriorityPanelEditsPersistToBackend`（`priority_test.go`）静态钉住这两条路径都必须提交 `/api/config`。
+- **顺带**：UI 缓存戳 `?v=1.5.11` → `?v=1.5.12`（`ui/index.html`）。
+
 ## v1.5.11
 
 - **新增：`/api/status` 给出 `disabled_reason`**（`ui.go`，测试见 `status_reason_test.go`）。渠道和 key 原来只有 `enabled` / `disabled` / `cooldown` 几个布尔值，界面只能显示「禁用」，看不出到底为什么不可用。现在渠道级给出 `渠道已禁用` / `未配置 key` / `所有 key 均不可用`，key 级给出 `key 已禁用` / `冷却中，剩 N 秒`（字段 `omitempty`，可用时不输出）。服务商详情头部据此显示徽标，左栏行 title 也带上原因。

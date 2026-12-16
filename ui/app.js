@@ -751,20 +751,36 @@ function renderPriorityList() {
   });
 }
 
+// 优先级面板的落盘串行队列：▲▼ / ⤒ 调序与「恢复默认」共用。
+// 连点时后一次一定在「前一次保存并 reload」之后再改 state.priority，
+// 否则前一次 loadConfig() 会把后一次刚改好的内存顺序整条覆盖掉。
+let prioQueue = Promise.resolve();
+function queuePrioritySave(task) {
+  const run = prioQueue.then(task);
+  prioQueue = run.then(() => {}, () => {}); // 保存失败不阻塞后续操作
+  return run;
+}
+
 // L1 族顺序：dir = -1 上移 / +1 下移 / 'pin' 置顶（§8.3）
+// v1.5.12：每次调序立即落盘。面板没有保存按钮，此前 moveFamily 只改内存
+// state.priority、从不提交，重启后顺序回到服务端默认——用户排的顺序等于白排。
+// 与渠道列表调序（moveProvider）同语义：点击即保存，失败在面板内如实报错。
 function moveFamily(i, dir) {
-  ensurePriorityCopy();
-  const arr = state.priority;
-  if (dir === 'pin') {
-    const f = arr.splice(i, 1)[0];
-    arr.unshift(f);
-  } else {
-    const j = i + dir;
-    if (j < 0 || j >= arr.length) return;
-    const f = arr.splice(i, 1)[0];
-    arr.splice(j, 0, f);
-  }
-  renderPriorityList();
+  queuePrioritySave(() => {
+    ensurePriorityCopy();
+    const arr = state.priority;
+    if (dir === 'pin') {
+      const f = arr.splice(i, 1)[0];
+      arr.unshift(f);
+    } else {
+      const j = i + dir;
+      if (j < 0 || j >= arr.length) return;
+      const f = arr.splice(i, 1)[0];
+      arr.splice(j, 0, f);
+    }
+    renderPriorityList(); // 先按内存顺序刷新，给用户即时反馈
+    return persistProviders(document.querySelector('#priorityPanel .pp-msg'));
+  });
 }
 
 // L3 渠道内模型顺序（§8.5）：只改该渠道的 models 数组，不影响 L1 族顺序；
@@ -1607,15 +1623,17 @@ $('ppReset').addEventListener('click', async () => {
   if (!window.confirm(t('priority.resetConfirm'))) return;
   const msgEl = document.querySelector('#priorityPanel .pp-msg');
   if (msgEl) msgEl.innerHTML = '';
-  state.priority = [];
-  state.priorityDirty = true;
-  try {
-    await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
-    await loadConfig();
-    await loadStatus();
-  } catch (e) {
-    if (msgEl) msgEl.innerHTML = `<span class="badge err">${esc(t('settings.saveFailed') + String(e.message || ''))}</span>`;
-  }
+  await queuePrioritySave(async () => {
+    state.priority = [];
+    state.priorityDirty = true;
+    try {
+      await api('/api/config', { method: 'POST', body: JSON.stringify(configPayload()) });
+      await loadConfig();
+      await loadStatus();
+    } catch (e) {
+      if (msgEl) msgEl.innerHTML = `<span class="badge err">${esc(t('settings.saveFailed') + String(e.message || ''))}</span>`;
+    }
+  });
 });
 
 $('upCheck').addEventListener('click', () => loadUpdate(true));
