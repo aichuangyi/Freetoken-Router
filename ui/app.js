@@ -766,7 +766,7 @@ function queuePrioritySave(task) {
 // state.priority、从不提交，重启后顺序回到服务端默认——用户排的顺序等于白排。
 // 与渠道列表调序（moveProvider）同语义：点击即保存，失败在面板内如实报错。
 function moveFamily(i, dir) {
-  queuePrioritySave(() => {
+  queuePrioritySave(async () => {
     ensurePriorityCopy();
     const arr = state.priority;
     if (dir === 'pin') {
@@ -779,7 +779,13 @@ function moveFamily(i, dir) {
       arr.splice(j, 0, f);
     }
     renderPriorityList(); // 先按内存顺序刷新，给用户即时反馈
-    return persistProviders(document.querySelector('#priorityPanel .pp-msg'));
+    const ok = await persistProviders(document.querySelector('#priorityPanel .pp-msg'));
+    // 保存失败（校验不过等）：把面板顺序拉回服务端实际状态。否则界面显示的是
+    // 没落盘的顺序，与 config.json 不一致，要等到下次加载才回弹。
+    if (!ok) {
+      await loadConfig().catch(() => {});
+    }
+    return ok;
   });
 }
 
