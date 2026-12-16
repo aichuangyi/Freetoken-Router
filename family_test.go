@@ -97,12 +97,14 @@ func TestCapabilityFamilyOrder(t *testing.T) {
 	if len(capabilityOrder) != 12 {
 		t.Fatalf("能力序清单应为 12 条，实际 %d 条", len(capabilityOrder))
 	}
-	// v1.5.9：默认顺序改成「先旗舰、后 flash/lite」，flash 不再排在旗舰前面。
+	// v1.5.13：默认顺序改成「先知名、后生僻」：认得的模型族（kimi/deepseek/glm）排前，
+	// 生僻小众族垫底，默认序一眼看出是按知名度排过的。
 	want := []string{
-		"kimi-k3", "glm-5-3", "nemotron-3-ultra-550b-a55b0", "conatus",
-		"muse-ember-1-1", "glm-4.5-air",
-		"deepseek-v4-1-flash-1017", "deepseek-flash", "sensenova-6-8-flash",
-		"agnes-3-0-flash", "sensenova-6-8-flash-lite", "sensenova-u1-6-lite",
+		"kimi-k3", "deepseek-v4-1-flash-1017", "deepseek-flash", "glm-5-3",
+		"glm-4.5-air",
+		"nemotron-3-ultra-550b-a55b0", "conatus", "muse-ember-1-1",
+		"sensenova-6-8-flash", "agnes-3-0-flash", "sensenova-6-8-flash-lite",
+		"sensenova-u1-6-lite",
 	}
 	if !reflect.DeepEqual(capabilityFamilyOrder, want) {
 		t.Fatalf("能力序 = %v, want %v", capabilityFamilyOrder, want)
@@ -153,7 +155,7 @@ func TestDefaultOrderCapabilityBeforeBuiltin(t *testing.T) {
 		"my-new-model": 1, // 用户新增：档位未收录、不在能力表 → 垫底
 		"kimi-k3":      1, // 能力序第 1
 		"glm-5-3":      1, // 能力序第 4
-		"glm-4.5-air":  1, // 能力序第 10，同时也是内置 2 档族
+		"glm-4.5-air":  1, // 能力序第 5，同时也是内置 2 档族
 		"deepseek-4.1": 3, // 内置 0 档，但不在能力表 → 必须排在能力序之后
 	}
 	got := mergePriorityList(nil, available, false)
@@ -163,17 +165,18 @@ func TestDefaultOrderCapabilityBeforeBuiltin(t *testing.T) {
 	}
 }
 
-// 展示默认序：未知族置顶（用户新接入的模型一眼可见），其余同路由序。
-func TestDisplayOrderUnknownFirst(t *testing.T) {
+// 展示默认序与路由默认序一致（v1.5.13 修：展示序不再把未知族置顶——
+// 界面上看到的顺序必须就是真正会用的顺序，提示文案才成立）。
+func TestDisplayOrderMatchesRoutingOrder(t *testing.T) {
 	available := map[string]int{
-		"my-new-model": 1, // 用户新增：档位未收录、不在能力表 → 展示序置顶
+		"my-new-model": 1, // 用户新增：档位未收录、不在能力表 → 垫底
 		"kimi-k3":      1, // 能力序第 1
 		"glm-5-3":      1, // 能力序第 4
-		"glm-4.5-air":  1, // 能力序第 10，同时也是内置 2 档族
+		"glm-4.5-air":  1, // 能力序第 5，同时也是内置 2 档族
 		"deepseek-4.1": 3, // 内置 0 档，但不在能力表 → 排在能力序之后
 	}
 	got := mergePriorityList(nil, available, true)
-	want := []string{"my-new-model", "kimi-k3", "glm-5-3", "glm-4.5-air", "deepseek-4.1"}
+	want := []string{"kimi-k3", "glm-5-3", "glm-4.5-air", "deepseek-4.1", "my-new-model"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("展示默认顺序 = %v, want %v", got, want)
 	}

@@ -452,7 +452,7 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 			writeErrJSON(w, http.StatusInternalServerError, "config parse failed")
 			return
 		}
-		// v1.5.3：priority_resolved 用展示序（未知族置顶），路由内部仍用路由序（未知族垫底）
+		// v1.5.13：priority_resolved 与路由序一致（展示序不再把未知族置顶）
 		pl := s.router.priorityDisplayList()
 		if b, err := json.Marshal(pl); err == nil {
 			m["priority_resolved"] = b

@@ -385,8 +385,8 @@ func (r *Router) priorityList() []string {
 	return r.priorityListWith(false)
 }
 
-// priorityDisplayList 界面展示序（GET /api/config 的 priority_resolved 数据源）：
-// 与路由序唯一的差别是未知族置顶（用户新接入的模型一眼可见）；路由调用一律用 priorityList。
+// priorityDisplayList 界面展示序（GET /api/config 的 priority_resolved 数据源）。
+// v1.5.13 起与路由序完全一致（展示序不再把未知族置顶），路由调用一律用 priorityList。
 func (r *Router) priorityDisplayList() []string {
 	return r.priorityListWith(true)
 }

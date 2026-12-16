@@ -81,15 +81,19 @@ var tier3Prefixes = []string{"bge-", "text-embedding-", "whisper-", "tts-", "rer
 // 排序原则（v1.5.9 修）：**先旗舰，后 flash/lite**。此清单对没有自定义 model_priority 的
 // 用户生效，把 flash 档排在旗舰前面会让所有人莫名其妙地被路由到小模型；作者的偏好应该
 // 用模型页的 model_priority 表达（覆盖后本清单不再参与）。
+// 排序原则（v1.5.13 修）：**先知名，后生僻**。用户认得的模型（kimi、deepseek、glm 等）
+// 一律排前，认不出的小众族垫底——默认序必须一眼看出「按强弱/知名度排过」，不能像没规则。
 var capabilityOrder = []string{
+	// 知名旗舰/主力：人人认得的模型族
 	"kimi-k3",
+	"deepseek-v4-1-flash-1017",
+	"deepseek-flash",
 	"glm-5-3",
+	"glm-4.5-air",
+	// 生僻/小众：认得的人少，垫在后面
 	"nemotron-3-ultra-550b-a55b0",
 	"conatus",
 	"muse-ember-1-1",
-	"glm-4.5-air",
-	"deepseek-v4-1-flash-1017",
-	"deepseek-flash",
 	"sensenova-6-8-flash",
 	"agnes-3-0-flash",
 	"sensenova-6-8-flash-lite",
@@ -308,16 +312,13 @@ func familyTier(id string) int {
 	return tierUnknown
 }
 
-// mergePriorityList 合并出族顺序。displayOrder 选择序的用途（Codex 审核 P1：两序必须拆开）：
-//   - displayOrder=false（L1 路由序）：能力序 → 内置档位表 → 未知族垫底。
-//     旗舰档永远先于未收录族被调用，未知族不会污染路由。
-//   - displayOrder=true（界面展示序）：未知族置顶（用户新接入的模型一眼可见），其余同路由序。
-//
-// 两序只在「用户没有自定义 model_priority」时不同；自定义时完全一致。
+// mergePriorityList 合并出族顺序。displayOrder 参数保留只为兼容既有调用方，两序已收敛为
+// 同一条（v1.5.13 修）：此前展示序把未知族置顶，与「列表顺序就是调用顺序」的提示自相矛盾
+// ——界面上看到的顺序并不是真正会用的顺序。现在展示序 = 路由序。
 //
 // 通用规则：
 //  1. 用户列表在前（去重、丢弃空串；不校验是否存在于当前配置，用户可能先排好再配渠道）
-//  2. 用户没有自定义列表时按 capabilityOrder 的能力序补齐
+//  2. 用户没有自定义列表时按 capabilityOrder 的能力序补齐：知名模型族在前、生僻族垫底
 //  3. 内置档位表按 Tier → Order 追加，跳过已出现过、当前没有启用渠道提供的、以及 3 档（非对话）
 //  4. 仍未收录的族（档位 9）按「渠道数降序 → 字典序」追加
 //
@@ -336,10 +337,6 @@ func mergePriorityList(user []string, available map[string]int, displayOrder boo
 	}
 
 	if len(out) == 0 {
-		if displayOrder {
-			// 展示序：未知族置顶，免得新接入的模型被埋在几十个内置族后面看不见。
-			out = append(out, gatherUnknownFamilies(available, seen, true)...)
-		}
 		for _, fam := range capabilityFamilyOrder {
 			if seen[fam] || available[fam] <= 0 {
 				continue

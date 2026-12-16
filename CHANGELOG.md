@@ -6,6 +6,13 @@
 
 ---
 
+## v1.5.13
+
+- **修：模型页提示文案说错位置**（`ui/app.js`）。「左侧列表的顺序就是调用顺序」——优先级列表其实在服务商列表**下方**，文案改成不提位置的「列表顺序就是调用顺序」；空状态提示里的「点左侧列表下方」也一并改成「点下方」。
+- **修：默认模型族排序看不出规则**（`family.go` 的 `capabilityOrder`）。原来 kimi-k3、glm-5-3 之后紧跟 nemotron、conatus、muse-ember 这类小众族，再夹着 deepseek-flash，用户一眼看去就是没排过。现在按「先知名、后生僻」重排：kimi-k3、deepseek-v4-1-flash-1017、deepseek-flash、glm-5-3、glm-4.5-air 排前，nemotron/conatus/muse-ember/sensenova/agnes 垫底。
+- **修：展示序与路由序不再两套**（`family.go` 的 `mergePriorityList`、`router.go` 的 `priorityDisplayList`、`ui.go`）。此前展示序把未知族置顶（当初为了「新接入模型一眼可见」），但优先级面板从上到下就是调用顺序，界面上看到的顺序并不是真正会用的顺序，提示文案自相矛盾。现在两序收敛为同一条：展示序 = 路由序，未知族一律垫底。`TestDisplayOrderUnknownFirst` 相应改为 `TestDisplayOrderMatchesRoutingOrder`。
+- **顺带**：UI 缓存戳 `?v=1.5.12` → `?v=1.5.13`（`ui/index.html`）。
+
 ## v1.5.12
 
 - **修：模型优先级面板的调序立即落盘**（`ui/app.js`）。此前 ▲▼ / ⤒ 调序（`moveFamily`）只改内存 `state.priority`、从不提交，而面板没有保存按钮，用户排好的顺序在重启后被服务端默认整条覆盖，等于白排。现在每次调序与渠道列表调序（`moveProvider`）同语义：点击即保存并热重载，失败在面板内如实报错、并把界面顺序拉回服务端实际状态；「恢复默认」也走同一条落盘路径。调序与重置共用一条串行队列，避免连点时后一次的内存修改被前一次的 `loadConfig()` 覆盖。新增回归测试 `TestPriorityPanelEditsPersistToBackend`（`priority_test.go`）静态钉住这两条路径都必须提交 `/api/config`。
