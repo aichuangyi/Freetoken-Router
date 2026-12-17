@@ -31,6 +31,10 @@ const I18N = {
     'foot.endpoint': '调用地址',
     'foot.copy': '复制', 'foot.copied': '已复制', 'foot.copyFail': '复制失败',
     'console.sub': '{enabled}/{total} 个服务商在线 · {models} 个模型 · 端点 {addr}',
+    'console.historyTitle': '近 7 天调用情况',
+    'console.historyHint': '按模型族着色，悬停看请求数与 token；日期按 UTC 天切',
+    'console.historyEmpty': '最近 7 天还没有成功调用',
+    'console.otherFamily': '其他',
   'console.channels': '服务商',
     'settings.clientEntry': '客户端这样填',
     'settings.clientLocal': '本机访问', 'settings.clientOther': '其他设备访问',
@@ -165,6 +169,10 @@ const I18N = {
     'foot.endpoint': 'Endpoint',
     'foot.copy': 'Copy', 'foot.copied': 'Copied', 'foot.copyFail': 'Failed',
     'console.sub': '{enabled}/{total} providers online · {models} models · endpoint {addr}',
+    'console.historyTitle': 'Last 7 days usage',
+    'console.historyHint': 'colored by model family; hover for requests and tokens; days are UTC',
+    'console.historyEmpty': 'No successful requests in the last 7 days',
+    'console.otherFamily': 'Other',
     'console.channels': 'Providers',
     'settings.clientEntry': 'Fill in your client:',
     'settings.clientLocal': 'This machine', 'settings.clientOther': 'Other devices',
@@ -365,6 +373,7 @@ function applyLanguage(next) {
   if (active) $('pageTitle').textContent = t('page.' + active.dataset.page);
   if (!resultTouched) $('testResult').textContent = t('chat.waiting');
   if (state.status) renderStatus(state.status);
+  if (state.history) renderUsageChart(state.history); // 切语言后图表里的「其他」等文案要重刷
   if (state.config) renderClientEntry();
   // 遮罩文案是脚本写的（失败态换标题/正文），切换语言后要重刷一次
   if (document.getElementById('updLock')) applyUpdateLockText();
@@ -532,6 +541,7 @@ async function loadStatus() {
     renderStatus(s);
     // v1.5.0：模型页展开行的原始模型名依赖 status.models 解析族；status 到达后补渲
     if (!$('page-models').classList.contains('hidden')) renderPriorityList();
+    loadUsageHistory(); // 节流在函数内部：图表按天变化，25 秒一次足够
   } catch (e) {
     // 远程访问且没填界面令牌时会 401：给出提示，引导去设置页填写
     if (String(e.message || '').indexOf('invalid api key') >= 0 && $('uiErr')) {
@@ -601,6 +611,108 @@ function renderStatus(s) {
     return `<option value="${esc(m)}">${esc(label)}</option>`;
   }).join('');
   if (options.includes(current)) select.value = current;
+}
+
+/* ---------------- 近 7 天调用情况（v1.6.0） ---------------- */
+
+// uhColors 调色板（暗色底上够分得开的前 6 色 + 「其他」一色）：
+// 族按 7 天请求总量降序取前 6 个，其余并进「其他」，避免图例爆炸。
+const uhColors = ['#5b8def', '#e0a458', '#7bc47f', '#c678dd', '#e06c75', '#56b6c2', '#8a93a6'];
+
+function uhTokens(n) {
+  n = Number(n) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+  return String(n);
+}
+
+// loadUsageHistory 拉 /api/stats 的按族历史。概览页 5 秒轮询会顺带触发，
+// 内部按 25 秒节流：图表按天变化，别拿全量快照跟着状态轮询一起刷。
+let usageLastFetch = 0;
+async function loadUsageHistory() {
+  const now = Date.now();
+  if (now - usageLastFetch < 25000) return;
+  usageLastFetch = now;
+  try {
+    const s = await api('/api/stats');
+    state.history = s.history || [];
+    renderUsageChart(state.history);
+  } catch (e) {
+    // 静默：远程访问没填管理口令时 loadStatus 已有提示，别刷屏
+  }
+}
+
+// renderUsageChart 纯 CSS 竖条图：每天一根柱，柱内按族分段着色。
+// 日期口径与服务端 dayKey 一致（UTC 天），前端按日期对齐、缺的天补 0——
+// 服务端只追加不补位，重启或清空历史后不会错位。
+function renderUsageChart(history) {
+  const box = $('usageChart');
+  if (!box) return;
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    days.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+  }
+  const byDate = {};
+  (history || []).forEach((d) => { byDate[d.date] = d.by_family || {}; });
+  const daysData = days.map((d) => byDate[d] || {});
+
+  const famTotals = {};
+  daysData.forEach((fams) => Object.keys(fams).forEach((f) => {
+    famTotals[f] = (famTotals[f] || 0) + (fams[f] ? fams[f].reqs || 0 : 0);
+  }));
+  const fams = Object.keys(famTotals).sort((a, b) => famTotals[b] - famTotals[a]);
+  const shown = fams.slice(0, 6);
+  const otherFams = fams.slice(6);
+  const hasOther = otherFams.length > 0;
+  const otherReqs = otherFams.reduce((a, f) => a + famTotals[f], 0);
+  const colorOf = (fam) => uhColors[shown.indexOf(fam)] ?? uhColors[6];
+
+  const totals = daysData.map((fams) =>
+    Object.keys(fams).reduce((a, f) => a + (fams[f] ? fams[f].reqs || 0 : 0), 0));
+  if (!totals.some((n) => n > 0)) {
+    box.innerHTML = `<div class="uh-empty">${esc(t('console.historyEmpty'))}</div>`;
+    return;
+  }
+  const maxTotal = Math.max.apply(null, totals);
+
+  const segsOf = (fams) => {
+    const segs = [];
+    shown.forEach((f) => {
+      const e = fams[f];
+      if (e && (e.reqs || 0) > 0) segs.push({ fam: f, reqs: e.reqs, tokens: e.tokens || 0 });
+    });
+    if (hasOther) {
+      const or = otherFams.map((f) => fams[f]).filter((e) => e && (e.reqs || 0) > 0);
+      if (or.length) {
+        segs.push({
+          fam: t('console.otherFamily'),
+          reqs: or.reduce((a, e) => a + e.reqs, 0),
+          tokens: or.reduce((a, e) => a + e.tokens || 0, 0),
+        });
+      }
+    }
+    return segs;
+  };
+
+  const bars = days.map((d, di) => {
+    const segs = segsOf(daysData[di]);
+    const pct = (totals[di] / maxTotal) * 100;
+    const segHtml = segs.map((s) =>
+      `<span class="uh-seg" style="height:${((s.reqs / totals[di]) * 100).toFixed(2)}%;background:${colorOf(s.fam)}" title="${esc(s.fam)}: ${s.reqs.toLocaleString()} ${t('table.requests')} · ${uhTokens(s.tokens)} tokens"></span>`
+    ).join('');
+    return `<div class="uh-day${d === days[6] ? ' today' : ''}">
+      <div class="uh-track"><div class="uh-bar" style="height:${pct.toFixed(2)}%">${segHtml}</div></div>
+      <span class="uh-label">${d.slice(5)}</span>
+      <span class="uh-num">${totals[di].toLocaleString()}</span>
+    </div>`;
+  }).join('');
+
+  const legend = shown.map((f) =>
+    `<span class="uh-lg-item"><span class="uh-lg-dot" style="background:${uhColors[shown.indexOf(f)]}"></span>${esc(f)} · ${famTotals[f].toLocaleString()}</span>`
+  ).join('') + (hasOther
+    ? `<span class="uh-lg-item"><span class="uh-lg-dot" style="background:${uhColors[6]}"></span>${esc(t('console.otherFamily'))} · ${otherReqs.toLocaleString()}</span>`
+    : '');
+  box.innerHTML = `<div class="uh-chart">${bars}</div><div class="uh-legend">${legend}</div>`;
 }
 
 

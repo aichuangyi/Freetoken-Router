@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeToken Router</title>
-<link rel="stylesheet" href="/ui/style.css?v=1.5.14">
+<link rel="stylesheet" href="/ui/style.css?v=1.6.0">
 </head>
 <body>
 <div class="app">
@@ -42,6 +42,14 @@
       <!-- Console -->
       <section class="page" id="page-console">
         <div class="cards" id="statCards"></div>
+        <!-- v1.6.0：近 7 天调用情况（纯 CSS 条形图，按模型族着色） -->
+        <div class="uh-block">
+          <div class="uh-head">
+            <h2><span data-i18n="console.historyTitle">近 7 天调用情况</span></h2>
+            <span class="sub" data-i18n="console.historyHint"></span>
+          </div>
+          <div id="usageChart" class="usage-chart"></div>
+        </div>
         <h2><span data-i18n="console.channels">Channels</span></h2>
         <div id="channelList"></div>
       </section>
@@ -207,7 +215,7 @@
     </div>
   </main>
 </div>
-<script src="/ui/app.js?v=1.5.14"></script>
+<script src="/ui/app.js?v=1.6.0"></script>
   <!-- v1.5.5 升级遮罩：升级应用期间（下载 / 替换 / 重启）整窗不可操作，避免升级被打断 -->
   <div class="upd-lock hidden" id="updLock" role="alertdialog" aria-modal="true" aria-live="assertive" aria-labelledby="updLockTitle">
     <div class="upd-lock-card">

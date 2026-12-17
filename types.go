@@ -201,6 +201,18 @@ type ClientTotals struct {
 	Fail int64 `json:"fail"`
 }
 
+// FamilyDayEntry 单日单族的调用量（v1.6.0 近 7 天图表）
+type FamilyDayEntry struct {
+	Reqs   int64 `json:"reqs"`   // 成功服务该族的客户端请求数
+	Tokens int64 `json:"tokens"` // 该族服务的 token 总量
+}
+
+// DayEntry 单日按族分布；口径同 DailyStat：客户端请求，一次成功只算一次
+type DayEntry struct {
+	Date  string                     `json:"date"`
+	ByFam map[string]*FamilyDayEntry `json:"by_family"`
+}
+
 // StatsFile stats.json 的结构；Models 由 Router 加锁管理，Keys 由 Quota 加锁管理
 type StatsFile struct {
 	Models map[string]*ModelStats `json:"models"`
@@ -208,6 +220,8 @@ type StatsFile struct {
 	Daily  *DailyStat             `json:"daily,omitempty"`
 	Totals ClientTotals           `json:"totals"`
 	Probe  *ProbeReport           `json:"probe,omitempty"` // 最近一次体检结果，只由 probe.go 整份替换
+	// History 最近 historyDays 天的按族调用量（v1.6.0），只追加不修改，倒序前先按天推进
+	History []DayEntry `json:"history,omitempty"`
 }
 
 // ---------- OpenAI 请求/响应 ----------

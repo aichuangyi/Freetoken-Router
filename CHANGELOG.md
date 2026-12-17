@@ -6,6 +6,12 @@
 
 ---
 
+## v1.6.0
+
+- **新增：控制台「近 7 天调用情况」图表**（`router.go`、`types.go`、`ui/app.js`、`ui/index.html`、`ui/style.css`）。7 根竖条按 UTC 天切（与服务端 `dayKey` 同口径），柱内按模型族分段着色：族按 7 天请求总量降序取前 6 个各占一色，其余并进「其他」；悬停看 `族: N 次请求 · M tokens`，图例带各族总量，今天的柱子描边高亮，最近 7 天没有成功调用时显示空态文案。纯 CSS/JS 实现，不引第三方图表库（单 exe 零依赖约束）。
+- **数据口径与 DailyStat 一致**：`reportSuccess` 恰好每个成功客户端请求调用一次，在那里按族记当天请求数与 token（`bumpFamilyDay`），不碰 `countClient`；未收录的族 `familyOf` 返回它自己的原始族键、各自独立记录，前端按调用量排序后把尾部并进「其他」展示。历史只追加不改写、保留最近 30 天（`historyDays`），前端按日期对齐、缺的天补 0，重启不错位。`snapshot()` 深拷贝 History，避免快照与请求路径共享指针。新增回归测试 `TestReportSuccessFamilyHistory` / `TestModelOf` / `TestHistoryTrim` / `TestSnapshotHistoryDeepCopy`（`router_v160_test.go`）。
+- **顺带**：UI 缓存戳 `?v=1.5.14` → `?v=1.6.0`（`ui/index.html`）。
+
 ## v1.5.14
 
 - **修：`knownFamilies()` 语义失真（Codex 复审）**。注释声称是「当前配置里真实存在的族集合」，实现却返回编辑副本 `state.priority`——用户增删改之后它就不再代表真实集合，提交前裁剪（§7.3）变成「自己过滤自己」的空操作。现在加载时把服务端 `priority_resolved` 另存为 `state.priorityResolved` 快照，`knownFamilies()` 取自快照：提交时真正裁掉配置里已不存在的族；快照缺失（服务端探测不到该字段）时退化为原样提交，宁可多交不可丢。

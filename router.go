@@ -682,8 +682,54 @@ func (r *Router) reportSuccess(modelKey string, stream bool, ttftMs, ttfbMs, tps
 	st.CooldownUntil = 0
 	st.LastUsedAt = time.Now().UnixMilli()
 	shiftRecent(st, false)
+	// v1.6.0：按族记当天调用量（近 7 天图表）。口径同 DailyStat——
+	// 一个客户端请求只成功一次，reportSuccess 恰好只被调用一次。
+	r.bumpFamilyDay(familyOf(modelOf(modelKey)), tokens)
 	r.mu.Unlock()
 	r.dirty.Store(true)
+}
+
+// historyDays 近 7 天图表保留的天数。留 30 天而不是 7：图表只画 7 天，
+// 但多留些天，用户切到「近 30 天」之类需求时不必等历史重新攒。
+const historyDays = 30
+
+// modelOf 从 "channel:model" 形式的 modelKey 里取出模型名
+func modelOf(modelKey string) string {
+	if i := strings.Index(modelKey, ":"); i >= 0 {
+		return modelKey[i+1:]
+	}
+	return modelKey
+}
+
+// familyDay 今天的按族桶：没有就建，跨天追加新桶（只追加不改写，历史天永远稳定）。
+// 调用方必须持有 r.mu
+func (r *Router) familyDay() *DayEntry {
+	today := dayKey(time.Now())
+	if len(r.stats.History) == 0 || r.stats.History[len(r.stats.History)-1].Date != today {
+		r.stats.History = append(r.stats.History, DayEntry{Date: today, ByFam: map[string]*FamilyDayEntry{}})
+	}
+	// 只留最近 historyDays 天：更早的图表用不到，stats.json 不该无限膨胀
+	if len(r.stats.History) > historyDays {
+		r.stats.History = r.stats.History[len(r.stats.History)-historyDays:]
+	}
+	return &r.stats.History[len(r.stats.History)-1]
+}
+
+// bumpFamilyDay 给某族的当天桶记一次成功调用。未收录的族 familyOf 返回它自己的
+// 原始族键（各自独立，不合并），前端按调用量排序后把尾部并进「其他」展示。
+// 调用方必须持有 r.mu
+func (r *Router) bumpFamilyDay(fam string, tokens int) {
+	if fam == "" {
+		return
+	}
+	d := r.familyDay()
+	e := d.ByFam[fam]
+	if e == nil {
+		e = &FamilyDayEntry{}
+		d.ByFam[fam] = e
+	}
+	e.Reqs++
+	e.Tokens += int64(tokens)
 }
 
 // countClient 按「客户端请求」记账：一次请求的成功/失败只算一次，与上游尝试次数无关
@@ -790,6 +836,18 @@ func (r *Router) snapshot() *StatsFile {
 		out.Daily = &d
 	}
 	out.Totals = r.stats.Totals
+	// History 深拷贝：ByFam 里是指针，直接带出去会和请求路径的写入共享同一批对象
+	if len(r.stats.History) > 0 {
+		out.History = make([]DayEntry, len(r.stats.History))
+		for i, d := range r.stats.History {
+			nd := DayEntry{Date: d.Date, ByFam: map[string]*FamilyDayEntry{}}
+			for f, e := range d.ByFam {
+				ne := *e
+				nd.ByFam[f] = &ne
+			}
+			out.History[i] = nd
+		}
+	}
 	if r.stats.Probe != nil {
 		p := *r.stats.Probe
 		p.Items = append([]ProbeItem(nil), r.stats.Probe.Items...)

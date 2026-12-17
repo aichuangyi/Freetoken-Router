@@ -773,3 +773,49 @@ td.pv-moves button.dis { opacity: .35; pointer-events: none; }
 .upd-lock-close:hover { filter: brightness(1.08); }
 /* 失败态：转圈停下并转红，让「没在跑」这件事一眼可见 */
 .upd-lock.is-err .upd-lock-spin { animation: none; border-color: var(--line); border-top-color: var(--red); }
+
+/* ---- v1.6.0 近 7 天调用情况：纯 CSS 竖条图，按模型族分段着色 ---- */
+.uh-block { margin: 18px 0 6px; }
+.uh-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.uh-head h2 { margin: 0; font-size: 15px; }
+.uh-head .sub { font-size: 12px; color: var(--muted); }
+.uh-empty { padding: 26px 0; text-align: center; font-size: 13px; color: var(--muted); }
+.uh-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  height: 150px;
+  padding: 10px 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-bg, rgba(127, 127, 127, 0.06));
+}
+.uh-day { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; height: 100%; justify-content: flex-end; }
+.uh-track { flex: 1 1 auto; min-height: 0; display: flex; align-items: flex-end; justify-content: center; width: 100%; }
+.uh-bar {
+  width: 62%;
+  max-width: 34px;
+  border-radius: 4px 4px 0 0;
+  background: rgba(127, 127, 127, 0.14);
+  display: flex;
+  flex-direction: column-reverse; /* 先写的族垫底，柱内从下往上分段 */
+  overflow: hidden;
+}
+.uh-day.today .uh-bar { outline: 1px solid var(--line); }
+.uh-seg { width: 100%; min-height: 0; }
+.uh-label { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.uh-num { font-size: 11px; font-weight: 600; color: var(--fg, #ddd); line-height: 1.4; }
+.uh-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.uh-lg-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.uh-lg-dot { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
+@media (max-width: 480px) {
+  .uh-chart { height: 120px; }
+  .uh-bar { width: 70%; }
+}
