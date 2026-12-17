@@ -9,8 +9,9 @@ const state = {
   channels: [],
   selected: '',
   logTimer: null,
-  // v1.5.0 L1 模型族优先级：priority=priority_resolved 编辑副本，familyTiers=档位徽标数据源
+  // v1.5.0 L1 模型族优先级：priority=编辑副本，priorityResolved=服务端解析的实存族快照（提交前裁剪用）
   priority: [],
+  priorityResolved: [],
   priorityDirty: false,
   familyTiers: {},
 };
@@ -659,11 +660,12 @@ function ensurePriorityCopy() {
   }
 }
 
-// knownFamilies：当前配置里真实存在的族集合（§7.3 提交前裁剪）。
-// priority_resolved 就是服务端按启用渠道解析出的实存族集合——前端不再复制
-// 内置族表，避免两处漂移；探测不到该字段时退化为不过滤（诚实：宁可多交不可丢）。
+// knownFamilies：服务端按启用渠道解析出的实存族集合快照（§7.3 提交前裁剪用）。
+// 取自加载时的 priority_resolved（state.priorityResolved），不是编辑副本 state.priority——
+// 后者会被用户增删改，拿它当「真实集合」等于自己过滤自己，裁剪形同虚设（Codex 复审）。
+// 快照为空（服务端探测不到该字段）时退化为不过滤：宁可多交不可丢。
 function knownFamilies() {
-  return new Set(state.priority || []);
+  return new Set(state.priorityResolved || []);
 }
 
 // 族 → 模型名：先查 GET /api/config 的 family_index（后端归一化结果，含未启用渠道），
@@ -1421,7 +1423,9 @@ async function loadConfig() {
    pvDirty = false;
   // v1.5.0：优先级面板数据（§7.3）。每次刷新都重置编辑态——优先级编辑必须先保存，
   // 与 pvDirty 同类取舍：loadConfig 在保存成功后被调用，行为可预期。
-  state.priority = Array.isArray(cfg.priority_resolved) ? cfg.priority_resolved.slice() : [];
+  const resolved = Array.isArray(cfg.priority_resolved) ? cfg.priority_resolved.slice() : [];
+  state.priority = resolved;
+  state.priorityResolved = resolved;
   state.familyTiers = (cfg.family_tiers && typeof cfg.family_tiers === 'object') ? cfg.family_tiers : {};
   state.priorityDirty = false;
   renderPriorityList();
@@ -1459,6 +1463,8 @@ function configPayload() {
     // v1.5.0 L1：只有编辑过才提交；undefined = 不覆盖（保留服务端默认顺序）
     // v1.5.3 修复：model_priority 必须在顶层（服务端在顶层 raw map 找键），
     // 之前误写在 channels.map() 内部，服务端永远看不到——面板编辑静默不落盘（Codex 审核 P1）。
+    // v1.5.14：提交前按 knownFamilies()（加载时的 priority_resolved 快照）裁剪——
+    // 配置里已不存在的族不落盘；快照缺失时退化为原样提交。
     model_priority: state.priorityDirty ? (state.priority || []).filter((f) => knownFamilies().has(f)) : undefined,
     // 探针配置界面不改，但保存时不能丢：丢了等于悄悄把用户关掉的探针又打开
     probe: (state.config && state.config.probe) || undefined,
